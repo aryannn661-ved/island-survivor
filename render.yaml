@@ -3,7 +3,7 @@ services:
     name: island-survivor
     runtime: node
     plan: free
-    buildCommand: npm --prefix server install --omit=optional && npm --prefix client install && npm --prefix client run build
+    buildCommand: npm --prefix server install --omit=optional && npm --prefix client install --include=dev && npm --prefix client run build
     startCommand: npm --prefix server run start
     healthCheckPath: /api/health
     envVars:
