@@ -1,0 +1,15 @@
+{
+  "name": "island-survivor",
+  "version": "2.0.0",
+  "description": "ISLAND SURVIVOR — Online Multiplayer Expansion by VEDANSHHH GAMES (Babylon.js + Colyseus)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server run start",
+    "test": "node --test tests/multiplayer.test.js"
+  }
+}

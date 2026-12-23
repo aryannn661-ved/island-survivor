@@ -1,0 +1,1166 @@
+// Complete UI manager for ISLAND SURVIVOR (Title, Single Player, Multiplayer Lobby, Connecting/Error states,
+// In-Game HUD, Minimap, Chat + Mute/Block, Craft/Build/Bag/Storage/Share modals, Pause/Settings, Mobile Joystick).
+import {
+  AVATARS,
+  CAVE_CENTER,
+  DEVELOPER_NAME,
+  DOCK_POS,
+  GAME_TITLE,
+  ITEMS,
+  LIGHTHOUSE_ISLAND,
+  RECIPES,
+  STRUCTURES,
+} from "@shared/constants.js";
+import { escapeHtml } from "@shared/sanitize.js";
+import { LocalSimulation } from "../game/LocalSimulation.js";
+import { renderAvatarSvg } from "./AvatarArt.js";
+
+const PREFS_KEY = "island_survivor_profile_v2";
+
+function loadProfile() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || "null");
+    if (saved && saved.name) return saved;
+  } catch {}
+  return { name: "Explorer", avatar: "scout" };
+}
+
+function saveProfile(p) {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch {}
+}
+
+export class UIManager {
+  constructor(root, controller, net) {
+    this.root = root;
+    this.gc = controller;
+    this.net = net;
+    this.profile = loadProfile();
+    this.platform = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ? "mobile" : "pc";
+
+    this.mode = "menu"; // menu | lobby | solo | multi
+    this.activeModal = null; // null | craft | build | bag | storage | pause | social
+    this.activeStorageId = null;
+    this.chatOpen = false;
+    this.chatChannel = "all";
+    this.publicRooms = [];
+    this.serverHealth = null;
+    this.connectionOverlay = null; // null | { title, desc, retry }
+    this.lastRoomCode = "";
+    this.lastChatSig = "";
+    this.hudSnap = null;
+    this.pollTimer = null;
+
+    this._initShell();
+    this.render();
+
+    // Auto-check URL invite code (?room=ABC123)
+    const params = new URLSearchParams(window.location.search);
+    const inviteCode = params.get("room");
+    if (inviteCode) {
+      this.prefillRoomCode = inviteCode.toUpperCase().slice(0, 8);
+      this.gc.enterMultiplayerLobby();
+    }
+  }
+
+  _initShell() {
+    this.toastBox = document.createElement("div");
+    this.toastBox.className = "toast-stack";
+    document.body.appendChild(this.toastBox);
+
+    this.content = document.createElement("div");
+    this.content.style.cssText = "position:absolute;inset:0;pointer-events:none;";
+    this.root.appendChild(this.content);
+
+    this.modalLayer = document.createElement("div");
+    this.modalLayer.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:25;";
+    this.root.appendChild(this.modalLayer);
+
+    this.connLayer = document.createElement("div");
+    this.connLayer.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:35;";
+    this.root.appendChild(this.connLayer);
+  }
+
+  toast(kind, text) {
+    const el = document.createElement("div");
+    el.className = `toast ${kind || "info"}`;
+    el.textContent = text;
+    this.toastBox.appendChild(el);
+    setTimeout(() => el.remove(), 3400);
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.activeModal = null;
+    this.chatOpen = mode === "multi" && !this.gc.controls.isTouchDevice;
+    if (mode === "lobby") {
+      this.refreshServerInfo();
+      this._startLobbyPolling();
+    } else {
+      this._stopLobbyPolling();
+    }
+    this.render();
+    this.renderModal();
+  }
+
+  setConnectionOverlay(data) {
+    this.connectionOverlay = data;
+    if (!data) {
+      this.connLayer.innerHTML = "";
+      return;
+    }
+    this.connLayer.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="panel-card" style="max-width:420px;text-align:center;">
+          <h2 style="font-family:var(--font-display);margin:0 0 8px;">${escapeHtml(data.title)}</h2>
+          <p style="color:var(--sand-muted);font-size:0.9rem;margin:0 0 18px;">${escapeHtml(data.desc)}</p>
+          <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+            ${data.onRetry ? `<button class="btn btn-amber" id="connRetryBtn">Retry</button>` : ""}
+            <button class="btn" id="connBackBtn">Back to Lobby</button>
+          </div>
+        </div>
+      </div>
+    `;
+    this.connLayer.querySelector("#connRetryBtn")?.addEventListener("click", data.onRetry);
+    this.connLayer.querySelector("#connBackBtn")?.addEventListener("click", () => {
+      this.setConnectionOverlay(null);
+      this.gc.enterMultiplayerLobby();
+    });
+  }
+
+  togglePanel(panel) {
+    if (this.activeModal === panel) this.activeModal = null;
+    else this.activeModal = panel;
+    this.renderModal();
+  }
+
+  openStorage(id) {
+    this.activeStorageId = id;
+    this.activeModal = "storage";
+    this.renderModal();
+  }
+
+  focusChat() {
+    this.chatOpen = true;
+    this._renderChatBox();
+    const input = this.content.querySelector("#chatInput");
+    if (input) {
+      input.focus();
+      this.gc.controls.setChatFocused(true);
+    }
+  }
+
+  handleEscape() {
+    if (this.activeModal) {
+      this.activeModal = null;
+      this.renderModal();
+    } else if (this.gc.controls.chatFocused) {
+      this.gc.controls.setChatFocused(false);
+      this.content.querySelector("#chatInput")?.blur();
+    } else if (this.mode === "solo" || this.mode === "multi") {
+      this.activeModal = "pause";
+      this.renderModal();
+    }
+  }
+
+  async refreshServerInfo() {
+    try {
+      const [h, r] = await Promise.all([this.net.fetchHealth(), this.net.fetchPublicRooms()]);
+      this.serverHealth = h.ok ? h.data : null;
+      this.publicRooms = r.ok ? r.data.rooms || [] : [];
+    } catch {
+      this.serverHealth = null;
+      this.publicRooms = [];
+    }
+    if (this.mode === "lobby" && !this.net.room) {
+      this.render();
+    }
+  }
+
+  _startLobbyPolling() {
+    this._stopLobbyPolling();
+    this.pollTimer = setInterval(() => {
+      if (this.mode === "lobby" && !this.net.room) this.refreshServerInfo();
+    }, 5000);
+  }
+
+  _stopLobbyPolling() {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  onLobbyStateUpdate() {
+    if (this.mode !== "lobby") return;
+    const room = this.net.room;
+    const state = room?.state;
+    if (!room || !state || state.phase !== "lobby") {
+      this.render();
+      return;
+    }
+    const listEl = this.content.querySelector("#lobbyPlayersList");
+    if (!listEl) {
+      // First time entering room waiting screen -> full render
+      this.render();
+      return;
+    }
+    // Patch ONLY dynamic sections so buttons stay mounted and clickable!
+    const players = [];
+    state.players?.forEach((p, sid) => players.push({ sid, ...p }));
+    const me = state.players?.get(room.sessionId);
+    const onlineBadge = this.content.querySelector("#lobbyOnlineBadge");
+    if (onlineBadge) {
+      const online = players.filter((p) => p.connected !== false).length;
+      const maxP = state.maxPlayers || room.maxClients || 8;
+      onlineBadge.textContent = `${online} / ${maxP} Online`;
+    }
+    listEl.innerHTML = this._renderLobbyPlayerRows(players, room.sessionId);
+    const readyBtn = this.content.querySelector("#btnToggleReady");
+    if (readyBtn) {
+      readyBtn.textContent = me?.isReady ? "✓ Ready!" : "Mark Ready";
+      readyBtn.className = `btn ${me?.isReady ? "btn-lagoon" : ""}`;
+    }
+    const startBtn = this.content.querySelector("#btnStartGame");
+    if (startBtn) {
+      const isHost = Boolean(me?.isHost);
+      startBtn.disabled = !isHost;
+      startBtn.textContent = isHost ? "Start Game" : "Host Starts";
+    }
+  }
+
+  _renderLobbyPlayerRows(players, mySid) {
+    return players
+      .map(
+        (p) => `
+      <div class="player-row">
+        <div class="player-meta">
+          ${renderAvatarSvg(p.avatar, 40)}
+          <div>
+            <div style="font-weight:700;font-size:0.9rem;">
+              <span class="status-dot ${p.connected !== false ? "dot-on" : "dot-off"}"></span>
+              ${escapeHtml(p.name)}
+              ${p.sid === mySid ? `<span style="color:var(--sand-muted);font-size:0.75rem;">(You)</span>` : ""}
+            </div>
+            <div style="font-size:0.72rem;color:var(--sand-muted);">
+              ${(p.platform || "pc").toUpperCase()} • ${p.ping || 0} ms
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;">
+          ${p.isHost ? `<span class="badge badge-host">Host</span>` : ""}
+          ${
+            p.connected === false
+              ? `<span class="badge badge-off">Offline</span>`
+              : p.isReady
+                ? `<span class="badge badge-ready">Ready</span>`
+                : `<span class="badge">Waiting</span>`
+          }
+        </div>
+      </div>`
+      )
+      .join("");
+  }
+
+  render() {
+    if (this.mode === "menu") return this._renderMenu();
+    if (this.mode === "lobby") return this._renderLobby();
+    if (this.mode === "solo" || this.mode === "multi") return this._renderHudShell();
+  }
+
+  _renderMenu() {
+    const hasSave = LocalSimulation.hasSave();
+    this.content.innerHTML = `
+      <div class="title-screen">
+        <div class="brand-block">
+          <div class="dev-credit">${escapeHtml(DEVELOPER_NAME)}</div>
+          <h1 class="game-title">${escapeHtml(GAME_TITLE)}</h1>
+          <p class="game-subtitle">Tropical Survival • Online Multiplayer Expansion • Android, iPhone & PC</p>
+        </div>
+
+        <div class="mode-cards">
+          <div class="mode-card">
+            <h2>Single Player</h2>
+            <p>Survive alone on the island, explore caves, build your sandstone fort, hunt wildlife, and save personal progress offline.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-amber" id="btnSoloNew" style="flex:1;">${hasSave ? "New Island" : "Play Solo"}</button>
+              ${hasSave ? `<button class="btn btn-lagoon" id="btnSoloCont" style="flex:1;">Continue</button>` : ""}
+            </div>
+          </div>
+
+          <div class="mode-card">
+            <h2>Multiplayer</h2>
+            <p>Create private or public rooms for 2–8 players. Share room codes, build camps together, revive friends, and sail as a crew.</p>
+            <button class="btn btn-lagoon" id="btnOpenLobby">Open Online Lobby</button>
+          </div>
+        </div>
+
+        <div class="title-footer">
+          <span>Controls: WASD / Joystick • Drag to look • E Gather/Interact • B Build • C Craft • T Chat</span>
+          <button class="btn btn-sm" id="btnTitleSettings">Graphics: ${this.gc.quality.toUpperCase()}</button>
+        </div>
+      </div>
+    `;
+
+    this.content.querySelector("#btnSoloNew")?.addEventListener("click", () => {
+      this.gc.startSinglePlayer({ ...this.profile, platform: this.platform, loadSave: false });
+    });
+    this.content.querySelector("#btnSoloCont")?.addEventListener("click", () => {
+      this.gc.startSinglePlayer({ ...this.profile, platform: this.platform, loadSave: true });
+    });
+    this.content.querySelector("#btnOpenLobby")?.addEventListener("click", () => {
+      this.gc.enterMultiplayerLobby();
+    });
+    this.content.querySelector("#btnTitleSettings")?.addEventListener("click", () => {
+      const next = this.gc.quality === "low" ? "medium" : this.gc.quality === "medium" ? "high" : "low";
+      this.gc.setQuality(next);
+      this.render();
+    });
+  }
+
+  _renderLobby() {
+    const room = this.net.room;
+    const state = room?.state;
+
+    // Inside a live room lobby waiting room
+    if (room && state && state.phase === "lobby") {
+      const me = state.players?.get(room.sessionId);
+      const isHost = Boolean(me?.isHost);
+      const players = [];
+      state.players?.forEach((p, sid) => players.push({ sid, ...p }));
+      const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+
+      const maxP = state.maxPlayers || room.maxClients || 8;
+      this.content.innerHTML = `
+        <div class="overlay-backdrop">
+          <div class="panel-card">
+            <div class="panel-header">
+              <h2>${escapeHtml(state.roomName || "Island Camp")} Lobby</h2>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span class="badge" id="lobbyOnlineBadge">${players.filter((p) => p.connected !== false).length} / ${maxP} Online</span>
+                <button class="btn btn-danger btn-sm" id="btnLeaveRoom">Leave Room</button>
+              </div>
+            </div>
+
+            <div class="room-code-banner">
+              <div>
+                <div style="font-size:0.72rem;color:#c0f2ee;text-transform:uppercase;letter-spacing:0.08em;font-weight:700;">Room Code</div>
+                <div class="room-code-value" id="roomCodeText">${escapeHtml(state.roomCode)}</div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-sm" id="btnCopyCode">Copy Code</button>
+                <button class="btn btn-lagoon btn-sm" id="btnInviteLink">Invite Friends</button>
+              </div>
+            </div>
+
+            <div class="lobby-grid">
+              <div class="sub-section">
+                <h3>Survivors Connected</h3>
+                <div class="player-list" id="lobbyPlayersList">
+                  ${this._renderLobbyPlayerRows(players, room.sessionId)}
+                </div>
+              </div>
+
+              <div class="sub-section">
+                <h3>Ready Check & Controls</h3>
+                <p style="margin:0;font-size:0.82rem;color:var(--sand-muted);line-height:1.45;">
+                  Share the room code or invite link so friends on Android, iPhone, or PC can join this exact island.
+                  Only the room host can launch the expedition.
+                </p>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;">
+                  <button class="btn ${me?.isReady ? "btn-lagoon" : ""}" id="btnToggleReady" style="flex:1;">
+                    ${me?.isReady ? "✓ Ready!" : "Mark Ready"}
+                  </button>
+                  <button class="btn btn-amber" id="btnStartGame" style="flex:1;" ${isHost ? "" : "disabled"}>
+                    ${isHost ? "Start Game" : "Host Starts"}
+                  </button>
+                </div>
+                <div style="font-size:0.74rem;color:var(--sand-muted);margin-top:8px;">
+                  Invite URL: <span style="color:#a9fff8;word-break:break-all;">${escapeHtml(inviteUrl)}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      this.content.querySelector("#btnLeaveRoom")?.addEventListener("click", async () => {
+        await this.net.leave();
+        this.render();
+      });
+      this.content.querySelector("#btnCopyCode")?.addEventListener("click", () => {
+        navigator.clipboard?.writeText(state.roomCode).catch(() => {});
+        this.toast("ok", `Copied room code ${state.roomCode}`);
+      });
+      this.content.querySelector("#btnInviteLink")?.addEventListener("click", () => {
+        navigator.clipboard?.writeText(inviteUrl).catch(() => {});
+        this.toast("ok", "Invite link copied! Share it with friends.");
+      });
+      this.content.querySelector("#btnToggleReady")?.addEventListener("click", () => {
+        this.net.send("set_ready", { ready: !me?.isReady });
+      });
+      this.content.querySelector("#btnStartGame")?.addEventListener("click", () => {
+        this.net.send("start_game");
+      });
+      return;
+    }
+
+    // Lobby entry screen (Create Room / Join by Code / Public Rooms)
+    const serverStatusText = this.serverHealth
+      ? `Online • ${this.serverHealth.connectedPlayers} real player(s) connected • ${this.serverHealth.activeRooms} active room(s)`
+      : "Server unreachable — start server or check Server URL below";
+
+    this.content.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Multiplayer Lobby</h2>
+              <div style="font-size:0.74rem;color:${this.serverHealth ? "#98eec2" : "#ffbbb5"};margin-top:2px;">
+                ${escapeHtml(serverStatusText)}
+              </div>
+            </div>
+            <button class="btn btn-sm" id="btnBackMenu">Back</button>
+          </div>
+
+          <div class="lobby-grid">
+            <div class="sub-section">
+              <h3>Your Survivor Profile</h3>
+              <div>
+                <label class="field-label" for="nickInput">Username</label>
+                <input type="text" id="nickInput" maxlength="18" value="${escapeHtml(this.profile.name)}" placeholder="Enter username" />
+              </div>
+              <div>
+                <label class="field-label">Avatar</label>
+                <div class="avatar-strip">
+                  ${AVATARS.map(
+                    (a) => `
+                    <button type="button" class="avatar-pick ${this.profile.avatar === a.id ? "selected" : ""}" data-avatar="${a.id}" title="${escapeHtml(a.name)}">
+                      ${renderAvatarSvg(a.id, 38)}
+                    </button>`
+                  ).join("")}
+                </div>
+              </div>
+
+              <h3 style="margin-top:6px;">Create Room</h3>
+              <div>
+                <label class="field-label" for="roomNameInput">Room Name</label>
+                <input type="text" id="roomNameInput" maxlength="20" value="${escapeHtml(this.profile.name)}'s Island" />
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div>
+                  <label class="field-label" for="roomVis">Privacy</label>
+                  <select id="roomVis">
+                    <option value="private">Private (Code)</option>
+                    <option value="public">Public Lobby</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="roomMax">Max Players</label>
+                  <select id="roomMax">
+                    <option value="4" selected>4 (Recommended)</option>
+                    <option value="2">2</option>
+                    <option value="6">6</option>
+                    <option value="8">8</option>
+                  </select>
+                </div>
+              </div>
+              <button class="btn btn-amber" id="btnCreateRoom">Create Room</button>
+            </div>
+
+            <div class="sub-section">
+              <h3>Join Existing Room</h3>
+              <div>
+                <label class="field-label" for="joinCodeInput">Enter Room Code</label>
+                <input type="text" id="joinCodeInput" maxlength="8" value="${escapeHtml(this.prefillRoomCode || "")}" placeholder="e.g. K7M4PX" style="text-transform:uppercase;letter-spacing:0.14em;font-weight:700;" />
+              </div>
+              <button class="btn btn-lagoon" id="btnJoinRoom">Join Room</button>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+                <h3 style="margin:0;">Public Rooms</h3>
+                <button class="btn btn-sm" id="btnRefreshRooms">Refresh</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;max-height:140px;overflow-y:auto;">
+                ${
+                  this.publicRooms.length === 0
+                    ? `<div style="font-size:0.8rem;color:var(--sand-muted);padding:6px 0;">No public rooms open yet. Create one to invite friends!</div>`
+                    : this.publicRooms
+                        .map(
+                          (r) => `
+                        <div class="public-room-item">
+                          <div>
+                            <div style="font-size:0.84rem;font-weight:700;">${escapeHtml(r.name)}</div>
+                            <div style="font-size:0.7rem;color:var(--sand-muted);">${escapeHtml(r.code)} • ${r.players}/${r.maxPlayers} • ${escapeHtml(r.phase)}</div>
+                          </div>
+                          <button class="btn btn-lagoon btn-sm" data-join-code="${escapeHtml(r.code)}">Join</button>
+                        </div>`
+                        )
+                        .join("")
+                }
+              </div>
+
+              <details style="margin-top:auto;">
+                <summary style="font-size:0.74rem;color:var(--sand-muted);cursor:pointer;">Custom Server URL (Advanced)</summary>
+                <div style="display:flex;gap:6px;margin-top:6px;">
+                  <input type="url" id="serverUrlInput" placeholder="https://your-server.onrender.com" value="${escapeHtml(localStorage.getItem("island_survivor_server_url") || "")}" />
+                  <button class="btn btn-sm" id="btnSaveServer">Save</button>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const syncProfileFromDom = () => {
+      const nick = this.content.querySelector("#nickInput")?.value?.trim();
+      if (nick) this.profile.name = nick.slice(0, 18);
+      saveProfile(this.profile);
+    };
+
+    this.content.querySelector("#btnBackMenu")?.addEventListener("click", () => {
+      syncProfileFromDom();
+      this.gc.returnToMenu();
+    });
+    this.content.querySelectorAll("[data-avatar]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        syncProfileFromDom();
+        this.profile.avatar = btn.dataset.avatar;
+        saveProfile(this.profile);
+        this.render();
+      });
+    });
+    this.content.querySelector("#btnRefreshRooms")?.addEventListener("click", () => this.refreshServerInfo());
+    this.content.querySelector("#btnSaveServer")?.addEventListener("click", () => {
+      const url = this.content.querySelector("#serverUrlInput")?.value?.trim() || "";
+      this.net.setServerUrl(url);
+      this.toast("ok", url ? `Server set to ${url}` : "Using default local server");
+      this.refreshServerInfo();
+    });
+
+    this.content.querySelector("#btnCreateRoom")?.addEventListener("click", async () => {
+      syncProfileFromDom();
+      const roomName = this.content.querySelector("#roomNameInput")?.value || "Island Camp";
+      const isPrivate = this.content.querySelector("#roomVis")?.value !== "public";
+      const maxPlayers = Number(this.content.querySelector("#roomMax")?.value) || 4;
+      this.setConnectionOverlay({ title: "Creating Room...", desc: "Setting up your shared island session." });
+      try {
+        await this.net.createRoom({
+          roomName,
+          isPrivate,
+          maxPlayers,
+          name: this.profile.name,
+          avatar: this.profile.avatar,
+          platform: this.platform,
+        });
+        this.setConnectionOverlay(null);
+        this.render();
+      } catch (err) {
+        this.setConnectionOverlay({
+          title: "Server Unavailable",
+          desc: err.message || "Could not reach the multiplayer server.",
+        });
+      }
+    });
+
+    const doJoin = async (code) => {
+      syncProfileFromDom();
+      this.setConnectionOverlay({ title: "Searching for Room...", desc: `Connecting to ${code}...` });
+      try {
+        await this.net.joinRoomByCode(code, {
+          name: this.profile.name,
+          avatar: this.profile.avatar,
+          platform: this.platform,
+        });
+        this.setConnectionOverlay(null);
+        if (this.net.room?.state?.phase === "playing") {
+          this.gc.enterMultiplayerGame(this.net.room);
+        } else {
+          this.render();
+        }
+      } catch (err) {
+        this.setConnectionOverlay({
+          title: "Unable to Join Room",
+          desc: err.message || "Check the room code and try again.",
+        });
+      }
+    };
+
+    this.content.querySelector("#btnJoinRoom")?.addEventListener("click", () => {
+      const code = this.content.querySelector("#joinCodeInput")?.value || "";
+      doJoin(code);
+    });
+    this.content.querySelectorAll("[data-join-code]").forEach((btn) => {
+      btn.addEventListener("click", () => doJoin(btn.dataset.joinCode));
+    });
+  }
+
+  _renderHudShell() {
+    const isTouch = this.gc.controls.isTouchDevice;
+    this.content.innerHTML = `
+      <div class="hud-layer">
+        <div class="hud-top-left">
+          <div class="hud-glass">
+            <div class="stat-bars">
+              <div class="stat-bar">
+                <div class="stat-bar-head"><span>HP</span><span id="valHp">100</span></div>
+                <div class="bar-track"><div class="bar-fill" id="barHp" style="width:100%;background:#48b87d;"></div></div>
+              </div>
+              <div class="stat-bar">
+                <div class="stat-bar-head"><span>Food</span><span id="valFood">100</span></div>
+                <div class="bar-track"><div class="bar-fill" id="barFood" style="width:100%;background:#e6a247;"></div></div>
+              </div>
+              <div class="stat-bar">
+                <div class="stat-bar-head"><span>Water</span><span id="valWater">100</span></div>
+                <div class="bar-track"><div class="bar-fill" id="barWater" style="width:100%;background:#2cb8b1;"></div></div>
+              </div>
+              <div class="stat-bar">
+                <div class="stat-bar-head"><span>Boat</span><span id="valBoat">25%</span></div>
+                <div class="bar-track"><div class="bar-fill" id="barBoat" style="width:25%;background:#d8b878;"></div></div>
+              </div>
+            </div>
+            <div class="hud-meta-row" style="margin-top:7px;">
+              <span id="hudDay">Day 1 • Clear</span>
+              <span id="hudRoom">${this.mode === "multi" ? "Online" : "Solo"}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="hud-icon-bar">
+            <button class="btn btn-sm" id="btnHudCraft" title="Craft (C)">Craft</button>
+            <button class="btn btn-sm" id="btnHudBuild" title="Build (B)">Build</button>
+            <button class="btn btn-sm" id="btnHudBag" title="Inventory & Team">Bag</button>
+            ${this.mode === "multi" ? `<button class="btn btn-sm" id="btnHudChat" title="Chat (T)">Chat</button>` : ""}
+            <button class="btn btn-sm" id="btnHudPause" title="Menu">☰</button>
+          </div>
+          <canvas id="minimapCanvas" class="hud-minimap" width="120" height="120"></canvas>
+          <div class="hud-glass mission-box" id="missionBox"></div>
+        </div>
+
+        <div id="chatAnchor"></div>
+
+        <div class="hud-bottom-center">
+          <div id="buildToolbar"></div>
+          <button id="interactPrompt" class="interact-prompt hidden"></button>
+          <div class="hotbar-row" id="hotbarRow"></div>
+        </div>
+
+        ${
+          isTouch
+            ? `
+          <div class="joystick-zone" id="joyZone"><div class="joystick-knob" id="joyKnob"></div></div>
+          <div class="touch-actions">
+            <button class="touch-btn" id="tBtnJump">Jump</button>
+            <button class="touch-btn primary" id="tBtnAct">Act</button>
+            <button class="touch-btn" id="tBtnSprint">Run</button>
+            <button class="touch-btn" id="tBtnAtk">Hit</button>
+          </div>`
+            : ""
+        }
+      </div>
+    `;
+
+    this.content.querySelector("#btnHudCraft")?.addEventListener("click", () => this.togglePanel("craft"));
+    this.content.querySelector("#btnHudBuild")?.addEventListener("click", () => this.togglePanel("build"));
+    this.content.querySelector("#btnHudBag")?.addEventListener("click", () => this.togglePanel("bag"));
+    this.content.querySelector("#btnHudChat")?.addEventListener("click", () => {
+      this.chatOpen = !this.chatOpen;
+      this._renderChatBox();
+    });
+    this.content.querySelector("#btnHudPause")?.addEventListener("click", () => this.togglePanel("pause"));
+    this.content.querySelector("#interactPrompt")?.addEventListener("click", () => this.gc.triggerInteract());
+
+    if (isTouch) this._bindMobileControls();
+    this._renderChatBox();
+    this._renderBuildToolbar();
+  }
+
+  _bindMobileControls() {
+    const zone = this.content.querySelector("#joyZone");
+    const knob = this.content.querySelector("#joyKnob");
+    if (zone && knob) {
+      let joyTouchId = null;
+      const maxR = 38;
+      const updateJoy = (cx, cy) => {
+        const rect = zone.getBoundingClientRect();
+        let dx = cx - (rect.left + rect.width / 2);
+        let dy = cy - (rect.top + rect.height / 2);
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR) {
+          dx = (dx / dist) * maxR;
+          dy = (dy / dist) * maxR;
+        }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        this.gc.controls.setJoystick(dx / maxR, dy / maxR);
+      };
+      zone.addEventListener("touchstart", (e) => {
+        e.stopPropagation();
+        if (joyTouchId === null && e.changedTouches[0]) {
+          joyTouchId = e.changedTouches[0].identifier;
+          updateJoy(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+        }
+      }, { passive: true });
+      zone.addEventListener("touchmove", (e) => {
+        e.stopPropagation();
+        for (const t of e.changedTouches) {
+          if (t.identifier === joyTouchId) updateJoy(t.clientX, t.clientY);
+        }
+      }, { passive: true });
+      const resetJoy = (e) => {
+        for (const t of e.changedTouches) {
+          if (t.identifier === joyTouchId) {
+            joyTouchId = null;
+            knob.style.transform = "translate(0px, 0px)";
+            this.gc.controls.setJoystick(0, 0);
+          }
+        }
+      };
+      zone.addEventListener("touchend", resetJoy, { passive: true });
+      zone.addEventListener("touchcancel", resetJoy, { passive: true });
+    }
+
+    const bindHold = (id, fn) => {
+      const btn = this.content.querySelector(id);
+      if (!btn) return;
+      btn.addEventListener("touchstart", (e) => { e.preventDefault(); fn(true); }, { passive: false });
+      btn.addEventListener("touchend", (e) => { e.preventDefault(); fn(false); }, { passive: false });
+      btn.addEventListener("mousedown", () => fn(true));
+      btn.addEventListener("mouseup", () => fn(false));
+    };
+
+    bindHold("#tBtnSprint", (on) => this.gc.controls.setSprint(on));
+    this.content.querySelector("#tBtnJump")?.addEventListener("touchstart", (e) => { e.preventDefault(); this.gc.controls.queueJump(); }, { passive: false });
+    this.content.querySelector("#tBtnJump")?.addEventListener("click", () => this.gc.controls.queueJump());
+    this.content.querySelector("#tBtnAct")?.addEventListener("click", () => this.gc.triggerInteract());
+    this.content.querySelector("#tBtnAtk")?.addEventListener("click", () => this.gc.triggerAttack());
+  }
+
+  _renderChatBox() {
+    const anchor = this.content.querySelector("#chatAnchor");
+    if (!anchor) return;
+    if (this.mode !== "multi" || !this.chatOpen) {
+      anchor.innerHTML = "";
+      return;
+    }
+    anchor.innerHTML = `
+      <div class="hud-glass chat-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;gap:5px;">
+            <button class="btn btn-sm ${this.chatChannel === "all" ? "btn-amber" : ""}" id="chAll">All</button>
+            <button class="btn btn-sm ${this.chatChannel === "team" ? "btn-lagoon" : ""}" id="chTeam">Team</button>
+          </div>
+          <button class="btn btn-sm" id="chClose">✕</button>
+        </div>
+        <div class="chat-log" id="chatLog"></div>
+        <form class="chat-form" id="chatForm">
+          <input type="text" id="chatInput" maxlength="180" placeholder="Message team..." style="padding:6px 8px;font-size:0.78rem;" />
+          <button type="submit" class="btn btn-lagoon btn-sm">Send</button>
+        </form>
+      </div>
+    `;
+    anchor.querySelector("#chAll")?.addEventListener("click", () => { this.chatChannel = "all"; this._renderChatBox(); this._updateChatLog(this.hudSnap?.chat || []); });
+    anchor.querySelector("#chTeam")?.addEventListener("click", () => { this.chatChannel = "team"; this._renderChatBox(); this._updateChatLog(this.hudSnap?.chat || []); });
+    anchor.querySelector("#chClose")?.addEventListener("click", () => { this.chatOpen = false; this.gc.controls.setChatFocused(false); anchor.innerHTML = ""; });
+    const input = anchor.querySelector("#chatInput");
+    input?.addEventListener("focus", () => this.gc.controls.setChatFocused(true));
+    input?.addEventListener("blur", () => this.gc.controls.setChatFocused(false));
+    anchor.querySelector("#chatForm")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = input?.value?.trim();
+      if (text) {
+        this.net.send("chat", { text, channel: this.chatChannel });
+        input.value = "";
+      }
+    });
+    this._updateChatLog(this.hudSnap?.chat || []);
+  }
+
+  _updateChatLog(messages) {
+    const log = this.content.querySelector("#chatLog");
+    if (!log) return;
+    const filtered = messages.filter((m) => m.channel === "system" || this.chatChannel === "all" || m.channel === "team");
+    const sig = filtered.map((m) => m.id).join(",");
+    if (sig === this.lastChatSig) return;
+    this.lastChatSig = sig;
+    log.innerHTML = filtered
+      .slice(-24)
+      .map(
+        (m) => `
+      <div class="chat-msg ${m.channel}">
+        <strong>${escapeHtml(m.senderName)}:</strong> ${escapeHtml(m.text)}
+      </div>`
+      )
+      .join("");
+    log.scrollTop = log.scrollHeight;
+  }
+
+  _renderBuildToolbar() {
+    const box = this.content.querySelector("#buildToolbar");
+    if (!box) return;
+    if (!this.gc.buildType) {
+      box.innerHTML = "";
+      return;
+    }
+    const spec = STRUCTURES[this.gc.buildType];
+    box.innerHTML = `
+      <div class="hud-glass build-bar">
+        <span style="font-size:0.78rem;font-weight:700;color:#ffe09c;">Placing: ${escapeHtml(spec?.name || "")}</span>
+        <button class="btn btn-sm" id="btnBuildRot">Rotate (R)</button>
+        <button class="btn btn-amber btn-sm" id="btnBuildOk">Place</button>
+        <button class="btn btn-danger btn-sm" id="btnBuildCancel">Cancel</button>
+      </div>
+    `;
+    box.querySelector("#btnBuildRot")?.addEventListener("click", () => this.gc.rotateBuild());
+    box.querySelector("#btnBuildOk")?.addEventListener("click", () => this.gc.confirmBuild());
+    box.querySelector("#btnBuildCancel")?.addEventListener("click", () => this.gc.setBuildMode(null));
+  }
+
+  updateHud(snap) {
+    this.hudSnap = snap;
+    if (this.mode !== "solo" && this.mode !== "multi") return;
+
+    const me = snap.me;
+    if (me) {
+      const setBar = (valId, barId, v) => {
+        const vv = Math.round(v ?? 0);
+        const ve = this.content.querySelector(valId);
+        const be = this.content.querySelector(barId);
+        if (ve) ve.textContent = String(vv);
+        if (be) be.style.width = `${vv}%`;
+      };
+      setBar("#valHp", "#barHp", me.health);
+      setBar("#valFood", "#barFood", me.hunger);
+      setBar("#valWater", "#barWater", me.thirst);
+    }
+
+    const bp = snap.boat?.repairProgress ?? 0;
+    const vb = this.content.querySelector("#valBoat");
+    const bb = this.content.querySelector("#barBoat");
+    if (vb) vb.textContent = snap.boat?.repaired ? "READY" : `${bp}%`;
+    if (bb) bb.style.width = `${bp}%`;
+
+    const hour = Math.floor((snap.dayTime * 24 + 6) % 24);
+    const dayEl = this.content.querySelector("#hudDay");
+    if (dayEl) dayEl.textContent = `Day ${snap.dayCount} • ${String(hour).padStart(2, "0")}:00 • ${snap.weather}`;
+
+    const roomEl = this.content.querySelector("#hudRoom");
+    if (roomEl) {
+      roomEl.textContent =
+        snap.mode === "multi"
+          ? `${snap.roomCode} • ${snap.connectedCount}P • ${snap.ping}ms`
+          : "SOLO SAVE";
+    }
+
+    // Proximity prompt
+    const pEl = this.content.querySelector("#interactPrompt");
+    if (pEl) {
+      if (snap.prompt) {
+        pEl.classList.remove("hidden");
+        pEl.textContent = this.gc.controls.isTouchDevice
+          ? snap.prompt.label
+          : `[E] ${snap.prompt.label}`;
+      } else {
+        pEl.classList.add("hidden");
+      }
+    }
+
+    // Hotbar
+    const hb = this.content.querySelector("#hotbarRow");
+    if (hb) {
+      hb.innerHTML = snap.hotbar
+        .map((id, i) => {
+          const qty = snap.inventory[id] || 0;
+          const active = snap.equipped === id;
+          return `
+          <button class="hotbar-slot ${active ? "active" : ""}" data-hb="${i}">
+            <span class="slot-key">${i + 1}</span>
+            <span>${escapeHtml((ITEMS[id]?.name || id).split(" ").pop())}</span>
+            ${qty > 0 ? `<span class="slot-qty">${qty}</span>` : ""}
+          </button>`;
+        })
+        .join("");
+      hb.querySelectorAll("[data-hb]").forEach((b) => {
+        b.addEventListener("click", () => this.gc.selectHotbarSlot(Number(b.dataset.hb)));
+      });
+    }
+
+    // Team missions
+    const mb = this.content.querySelector("#missionBox");
+    if (mb) {
+      mb.innerHTML = `
+        <div style="font-weight:800;font-size:0.7rem;letter-spacing:0.08em;color:#f3d291;text-transform:uppercase;margin-bottom:4px;">
+          ${snap.mode === "multi" ? "Team Objectives" : "Island Missions"}
+        </div>
+        ${snap.missions
+          .slice(0, 5)
+          .map(
+            (m) => `
+          <div class="mission-item ${m.completed ? "done" : ""}">
+            <span>${escapeHtml(m.title)}</span>
+            <span>${m.progress}/${m.target}</span>
+          </div>`
+          )
+          .join("")}
+      `;
+    }
+
+    // Chat log update
+    if (this.chatOpen && snap.mode === "multi") {
+      this._updateChatLog(snap.chat);
+    }
+
+    this._drawMinimap(snap);
+  }
+
+  _drawMinimap(snap) {
+    const canvas = this.content.querySelector("#minimapCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const half = w / 2;
+    ctx.clearRect(0, 0, w, w);
+
+    const scale = 0.56;
+    const toX = (wx) => half + wx * scale;
+    const toY = (wz) => half + wz * scale;
+
+    // Main island blob
+    ctx.fillStyle = "rgba(218, 198, 145, 0.72)";
+    ctx.beginPath();
+    ctx.arc(toX(0), toY(0), 54 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(74, 134, 62, 0.85)";
+    ctx.beginPath();
+    ctx.arc(toX(0), toY(0), 40 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Spit island
+    ctx.fillStyle = "rgba(218, 198, 145, 0.72)";
+    ctx.beginPath();
+    ctx.arc(toX(34), toY(28), 20 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lighthouse island
+    ctx.beginPath();
+    ctx.arc(toX(LIGHTHOUSE_ISLAND.x), toY(LIGHTHOUSE_ISLAND.z), 16 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Landmarks: Cave (cyan), Dock (amber), Lighthouse (white star)
+    ctx.fillStyle = "#5ee7ff";
+    ctx.fillRect(toX(CAVE_CENTER.x) - 2, toY(CAVE_CENTER.z) - 2, 5, 5);
+    ctx.fillStyle = "#ffca62";
+    ctx.fillRect(toX(DOCK_POS.x) - 2, toY(DOCK_POS.z) - 2, 5, 5);
+    ctx.fillStyle = "#fff5ce";
+    ctx.beginPath();
+    ctx.arc(toX(LIGHTHOUSE_ISLAND.x), toY(LIGHTHOUSE_ISLAND.z), 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Players
+    snap.players.forEach((p) => {
+      if (!p.connected) return;
+      ctx.fillStyle = p.sessionId === snap.me?.sessionId ? "#ffffff" : p.status === "downed" ? "#ff5c52" : "#3cf0e4";
+      ctx.beginPath();
+      ctx.arc(toX(p.x), toY(p.z), p.sessionId === snap.me?.sessionId ? 4 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  renderModal() {
+    if (!this.activeModal) {
+      this.modalLayer.innerHTML = "";
+      return;
+    }
+    const inv = this.gc.getLocalInventory();
+    const costStr = (c) => Object.entries(c).map(([k, v]) => `${v} ${ITEMS[k]?.name || k}`).join(", ");
+    const canAfford = (c) => Object.entries(c).every(([k, v]) => (inv[k] || 0) >= v);
+
+    let title = "";
+    let body = "";
+
+    if (this.activeModal === "craft") {
+      title = "Crafting & Cooking";
+      body = `<div class="list-grid">
+        ${RECIPES.map(
+          (r) => `
+          <div class="item-card">
+            <strong>${escapeHtml(r.name)} (${r.output.qty}x)</strong>
+            <small>Station: ${escapeHtml(r.station)} • Need: ${escapeHtml(costStr(r.cost))}</small>
+            <button class="btn btn-sm ${canAfford(r.cost) ? "btn-amber" : ""}" data-craft="${r.id}">Craft</button>
+          </div>`
+        ).join("")}
+      </div>`;
+    } else if (this.activeModal === "build") {
+      title = "Base Building";
+      body = `<div class="list-grid">
+        ${Object.values(STRUCTURES)
+          .map(
+            (s) => `
+          <div class="item-card">
+            <strong>${escapeHtml(s.name)}</strong>
+            <small>Cost: ${escapeHtml(costStr(s.cost))}</small>
+            <button class="btn btn-sm ${canAfford(s.cost) ? "btn-lagoon" : ""}" data-build="${s.id}">Place Blueprint</button>
+          </div>`
+          )
+          .join("")}
+      </div>`;
+    } else if (this.activeModal === "bag") {
+      title = this.mode === "multi" ? "Inventory & Team Players" : "Inventory";
+      const items = Object.entries(inv);
+      const others = (this.hudSnap?.players || []).filter((p) => p.sessionId !== this.hudSnap?.me?.sessionId);
+      body = `
+        <h3 style="margin:0 0 8px;font-size:0.9rem;color:#f3d291;">Backpack</h3>
+        <div class="list-grid" style="margin-bottom:14px;">
+          ${
+            items.length === 0
+              ? `<small style="color:var(--sand-muted);">Your backpack is empty.</small>`
+              : items
+                  .map(([id, qty]) => {
+                    const spec = ITEMS[id];
+                    const usable = ["food", "drink", "medical"].includes(spec?.category);
+                    return `
+                  <div class="item-card">
+                    <strong>${escapeHtml(spec?.name || id)} × ${qty}</strong>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                      ${usable ? `<button class="btn btn-amber btn-sm" data-use="${id}">Use</button>` : ""}
+                      ${others[0] ? `<button class="btn btn-lagoon btn-sm" data-share="${id}" data-target="${others[0].sessionId}">Share 1</button>` : ""}
+                    </div>
+                  </div>`;
+                  })
+                  .join("")
+          }
+        </div>
+        ${
+          this.mode === "multi"
+            ? `<h3 style="margin:0 0 8px;font-size:0.9rem;color:#f3d291;">Connected Players (${others.length + 1})</h3>
+               <div class="player-list">
+                ${others
+                  .map((p) => {
+                    const muted = this.gc.mutedPlayers.has(p.sessionId);
+                    const blocked = this.gc.blockedPlayers.has(p.sessionId);
+                    return `
+                    <div class="player-row">
+                      <div class="player-meta">${renderAvatarSvg(p.avatar, 32)}<strong>${escapeHtml(p.name)}</strong></div>
+                      <div style="display:flex;gap:6px;">
+                        <button class="btn btn-sm" data-mute="${p.sessionId}">${muted ? "Unmute" : "Mute"}</button>
+                        <button class="btn btn-sm btn-danger" data-block="${p.sessionId}">${blocked ? "Unblock" : "Block"}</button>
+                      </div>
+                    </div>`;
+                  })
+                  .join("")}
+               </div>`
+            : ""
+        }
+      `;
+    } else if (this.activeModal === "storage") {
+      title = "Shared Storage Box";
+      const st = this.gc.getActiveState()?.structures?.get(this.activeStorageId);
+      let box = {};
+      try { box = JSON.parse(st?.storageJson || "{}"); } catch {}
+      body = `
+        <div class="lobby-grid">
+          <div class="sub-section">
+            <h3>Box Contents</h3>
+            ${Object.entries(box).map(([id, q]) => `<div class="public-room-item"><span>${escapeHtml(ITEMS[id]?.name || id)} × ${q}</span><button class="btn btn-sm btn-lagoon" data-s-out="${id}">Take 1</button></div>`).join("") || "<small>Empty</small>"}
+          </div>
+          <div class="sub-section">
+            <h3>Your Bag</h3>
+            ${Object.entries(inv).map(([id, q]) => `<div class="public-room-item"><span>${escapeHtml(ITEMS[id]?.name || id)} × ${q}</span><button class="btn btn-sm btn-amber" data-s-in="${id}">Store 1</button></div>`).join("") || "<small>Empty</small>"}
+          </div>
+        </div>
+      `;
+    } else if (this.activeModal === "pause") {
+      title = this.mode === "multi" ? `Room ${escapeHtml(this.hudSnap?.roomCode || "")}` : "Game Menu";
+      body = `
+        <div style="display:flex;flex-direction:column;gap:10px;max-width:340px;margin:0 auto;">
+          <button class="btn btn-amber" id="btnResume">Resume Game</button>
+          <button class="btn" id="btnQuality">Graphics Quality: ${this.gc.quality.toUpperCase()}</button>
+          <button class="btn" id="btnMuteAudio">${this.gc.sound.muted ? "Unmute Audio" : "Mute Audio"}</button>
+          ${this.mode === "solo" ? `<button class="btn btn-lagoon" id="btnSaveSolo">Save Progress</button>` : ""}
+          ${this.mode === "multi" ? `<button class="btn" id="btnCopyRoomCode">Copy Room Code</button>` : ""}
+          <button class="btn btn-danger" id="btnLeaveGame">${this.mode === "multi" ? "Leave Room" : "Exit to Menu"}</button>
+        </div>
+      `;
+    }
+
+    this.modalLayer.innerHTML = `
+      <div class="overlay-backdrop" id="modalBackdrop">
+        <div class="panel-card" style="max-width:680px;">
+          <div class="panel-header">
+            <h2>${title}</h2>
+            <button class="btn btn-sm" id="modalClose">Close</button>
+          </div>
+          ${body}
+        </div>
+      </div>
+    `;
+
+    this.modalLayer.querySelector("#modalClose")?.addEventListener("click", () => { this.activeModal = null; this.renderModal(); });
+    this.modalLayer.querySelector("#modalBackdrop")?.addEventListener("click", (e) => {
+      if (e.target.id === "modalBackdrop") { this.activeModal = null; this.renderModal(); }
+    });
+    this.modalLayer.querySelectorAll("[data-craft]").forEach((b) => b.addEventListener("click", () => {
+      this.gc.craftRecipe(b.dataset.craft);
+      setTimeout(() => this.renderModal(), 160);
+    }));
+    this.modalLayer.querySelectorAll("[data-build]").forEach((b) => b.addEventListener("click", () => {
+      this.gc.setBuildMode(b.dataset.build);
+      this.activeModal = null;
+      this.renderModal();
+      this._renderBuildToolbar();
+    }));
+    this.modalLayer.querySelectorAll("[data-use]").forEach((b) => b.addEventListener("click", () => {
+      this.gc.consumeItem(b.dataset.use);
+      setTimeout(() => this.renderModal(), 160);
+    }));
+    this.modalLayer.querySelectorAll("[data-share]").forEach((b) => b.addEventListener("click", () => {
+      this.gc.shareItem(b.dataset.target, b.dataset.share, 1);
+      setTimeout(() => this.renderModal(), 160);
+    }));
+    this.modalLayer.querySelectorAll("[data-mute]").forEach((b) => b.addEventListener("click", () => {
+      this.gc.toggleMutePlayer(b.dataset.mute);
+      this.renderModal();
+    }));
+    this.modalLayer.querySelectorAll("[data-block]").forEach((b) => b.addEventListener("click", () => {
+      this.gc.toggleBlockPlayer(b.dataset.block);
+      this.renderModal();
+    }));
+    this.modalLayer.querySelectorAll("[data-s-in]").forEach((b) => b.addEventListener("click", () => {
+      this.gc.storageTransfer(this.activeStorageId, b.dataset.sIn, "deposit", 1);
+      setTimeout(() => this.renderModal(), 160);
+    }));
+    this.modalLayer.querySelectorAll("[data-s-out]").forEach((b) => b.addEventListener("click", () => {
+      this.gc.storageTransfer(this.activeStorageId, b.dataset.sOut, "withdraw", 1);
+      setTimeout(() => this.renderModal(), 160);
+    }));
+
+    this.modalLayer.querySelector("#btnResume")?.addEventListener("click", () => { this.activeModal = null; this.renderModal(); });
+    this.modalLayer.querySelector("#btnQuality")?.addEventListener("click", () => {
+      const next = this.gc.quality === "low" ? "medium" : this.gc.quality === "medium" ? "high" : "low";
+      this.gc.setQuality(next);
+      this.renderModal();
+    });
+    this.modalLayer.querySelector("#btnMuteAudio")?.addEventListener("click", () => {
+      this.gc.sound.setMuted(!this.gc.sound.muted);
+      this.renderModal();
+    });
+    this.modalLayer.querySelector("#btnSaveSolo")?.addEventListener("click", () => {
+      this.gc.localSim?.save();
+      this.toast("ok", "Single-player progress saved!");
+    });
+    this.modalLayer.querySelector("#btnCopyRoomCode")?.addEventListener("click", () => {
+      navigator.clipboard?.writeText(this.hudSnap?.roomCode || "").catch(() => {});
+      this.toast("ok", `Copied room code ${this.hudSnap?.roomCode || ""}`);
+    });
+    this.modalLayer.querySelector("#btnLeaveGame")?.addEventListener("click", async () => {
+      this.activeModal = null;
+      this.renderModal();
+      if (this.mode === "multi") {
+        await this.net.leave();
+        this.gc.enterMultiplayerLobby();
+      } else {
+        this.gc.localSim?.save();
+        this.gc.returnToMenu();
+      }
+    });
+  }
+}
