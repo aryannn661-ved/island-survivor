@@ -30,8 +30,11 @@ import {
   WATER_LEVEL,
 } from "@shared/constants.js";
 import {
+  createBananaLeafTexture,
   createPalmBarkTexture,
   createPalmFrondTexture,
+  createRadialGlowTexture,
+  createRockTexture,
   createSailTexture,
   createSandDetailTexture,
   createSandstoneTexture,
@@ -220,15 +223,25 @@ export class WorldBuilder {
     this.materials.leaf = leafMat;
 
     const bananaMat = new StandardMaterial("bananaMat", s);
-    bananaMat.diffuseColor = new Color3(0.32, 0.62, 0.2);
+    bananaMat.diffuseTexture = createBananaLeafTexture(s);
+    bananaMat.diffuseTexture.hasAlpha = true;
+    bananaMat.useAlphaFromDiffuseTexture = true;
     bananaMat.backFaceCulling = false;
-    bananaMat.specularColor = new Color3(0.14, 0.18, 0.08);
+    bananaMat.specularColor = new Color3(0.18, 0.24, 0.1);
     this.materials.banana = bananaMat;
 
     const rockMat = new StandardMaterial("rockMat", s);
-    rockMat.diffuseColor = new Color3(0.46, 0.44, 0.41);
-    rockMat.specularColor = new Color3(0.08, 0.08, 0.07);
+    rockMat.diffuseTexture = createRockTexture(s);
+    rockMat.specularColor = new Color3(0.12, 0.11, 0.09);
     this.materials.rock = rockMat;
+
+    const fireGlowMat = new StandardMaterial("fireGlowMat", s);
+    fireGlowMat.diffuseTexture = createRadialGlowTexture(s, "rgba(255,165,65,0.68)", "rgba(255,95,10,0)");
+    fireGlowMat.emissiveTexture = fireGlowMat.diffuseTexture;
+    fireGlowMat.useAlphaFromDiffuseTexture = true;
+    fireGlowMat.disableLighting = true;
+    fireGlowMat.alpha = 0.72;
+    this.materials.fireGlow = fireGlowMat;
 
     const ironMat = new StandardMaterial("ironMat", s);
     ironMat.diffuseColor = new Color3(0.29, 0.34, 0.39);
@@ -277,7 +290,7 @@ export class WorldBuilder {
 
   _createTerrain() {
     const size = 260;
-    const segs = this.quality === "low" ? 84 : 116;
+    const segs = this.quality === "low" ? 96 : 132;
     const positions = [];
     const indices = [];
     const uvs = [];
@@ -292,37 +305,44 @@ export class WorldBuilder {
         uvs.push(x / segs, z / segs);
 
         // Rich coastal biome vertex colors matching Photo 1!
-        let r = 0.89, g = 0.81, b = 0.62;
-        if (h < -1.8) {
-          // Deep lagoon floor
-          r = 0.08; g = 0.34; b = 0.42;
-        } else if (h < 0.05) {
-          // Glowing turquoise shallow sandbar!
-          const t = (h + 1.8) / 1.85;
-          r = 0.14 + t * 0.62;
-          g = 0.56 + t * 0.22;
-          b = 0.58 + t * 0.02;
-        } else if (h < 1.95) {
-          // Warm sunlit golden-white beach sand
-          const t = h / 1.95;
-          r = 0.88 + t * 0.05;
-          g = 0.80 + t * 0.04;
-          b = 0.61 - t * 0.04;
+        let r = 0.92, g = 0.84, b = 0.66;
+        if (h < -1.9) {
+          // Deep tropical lagoon floor
+          r = 0.06; g = 0.32; b = 0.44;
+        } else if (h < 0.02) {
+          // Glowing crystal turquoise shallow sandbar!
+          const t = (h + 1.9) / 1.92;
+          r = 0.14 + t * 0.64;
+          g = 0.62 + t * 0.2;
+          b = 0.62 + t * 0.02;
+        } else if (h < 0.42) {
+          // Wet darker shoreline sand
+          const t = h / 0.42;
+          r = 0.72 + t * 0.2;
+          g = 0.63 + t * 0.21;
+          b = 0.46 + t * 0.2;
+        } else if (h < 2.05) {
+          // Bright sunlit creamy-gold beach sand
+          const t = (h - 0.42) / 1.63;
+          r = 0.94 - t * 0.03;
+          g = 0.86 - t * 0.04;
+          b = 0.66 - t * 0.08;
         } else if (h < 6.4) {
-          // Lush tropical island grass & moss
-          const t = (h - 1.95) / 4.45;
-          r = 0.35 - t * 0.08;
-          g = 0.56 - t * 0.06;
-          b = 0.22 - t * 0.04;
+          // Rich mottled emerald/olive tropical grass
+          const t = (h - 2.05) / 4.35;
+          const patch = Math.sin(vx * 0.14) * Math.cos(vz * 0.14) * 0.05;
+          r = 0.32 - t * 0.09 + patch;
+          g = 0.56 - t * 0.05 + patch * 1.1;
+          b = 0.20 - t * 0.04;
         } else {
-          // Rocky volcanic / sandstone hilltops
-          const t = Math.min(1, (h - 6.4) / 4.0);
-          r = 0.38 + t * 0.12;
-          g = 0.40 + t * 0.08;
-          b = 0.32 + t * 0.10;
+          // Warm limestone & volcanic hilltops
+          const t = Math.min(1, (h - 6.4) / 4.2);
+          r = 0.44 + t * 0.12;
+          g = 0.43 + t * 0.09;
+          b = 0.35 + t * 0.09;
         }
-        // Subtle organic patchiness
-        const n = Math.sin(vx * 0.24 + vz * 0.17) * 0.03;
+        // Subtle organic micro-grain variation
+        const n = Math.sin(vx * 0.26 + vz * 0.19) * 0.035;
         colors.push(
           Math.max(0, Math.min(1, r + n)),
           Math.max(0, Math.min(1, g + n)),
@@ -569,9 +589,32 @@ export class WorldBuilder {
     sternLight.material = this.materials.flameInner;
     sternLight.parent = root;
 
+    // Deck supply props (crate, blue water barrel, lifebuoy ring — Photo 5!)
+    const crate = MeshBuilder.CreateBox("boatCrate", { width: 0.85, height: 0.65, depth: 0.85 }, this.scene);
+    crate.position.set(-0.95, 0.88, 1.55);
+    crate.rotation.y = 0.22;
+    crate.material = this.materials.timber;
+    crate.parent = root;
+
+    const barrelMat = new StandardMaterial("barrelBlueMat", this.scene);
+    barrelMat.diffuseColor = new Color3(0.16, 0.44, 0.66);
+    const barrel = MeshBuilder.CreateCylinder("boatBarrel", { diameter: 0.62, height: 0.85, tessellation: 10 }, this.scene);
+    barrel.position.set(0.95, 0.96, 1.4);
+    barrel.material = barrelMat;
+    barrel.parent = root;
+
+    const buoyMat = new StandardMaterial("buoyMat", this.scene);
+    buoyMat.diffuseColor = new Color3(0.92, 0.34, 0.16);
+    const buoy = MeshBuilder.CreateTorus("boatBuoy", { diameter: 0.72, thickness: 0.18, tessellation: 14 }, this.scene);
+    buoy.rotation.z = Math.PI / 2;
+    buoy.position.set(-1.68, 1.05, -0.4);
+    buoy.material = buoyMat;
+    buoy.parent = root;
+
     if (this.shadowGen) {
       this.shadowGen.addShadowCaster(deck);
       this.shadowGen.addShadowCaster(mast);
+      this.shadowGen.addShadowCaster(crate);
     }
 
     this.boatRoot = root;
@@ -778,46 +821,57 @@ export class WorldBuilder {
         nut.parent = root;
       }
 
-      // Arching feathery palm fronds (Photo 1 & 2!)
+      // Two-tier lush arching feathery palm crown (Photo 1 & 2!)
       const crown = new TransformNode(`crown_${node.id}`, this.scene);
-      crown.position.set(tx, ty + 0.12, 0);
+      crown.position.set(tx, ty + 0.16, 0);
       crown.parent = root;
-      const frondCount = this.quality === "low" ? 5 : 7;
-      for (let f = 0; f < frondCount; f++) {
-        const frond = MeshBuilder.CreatePlane(`fr_${node.id}_${f}`, { width: 3.4, height: 1.25 }, this.scene);
-        frond.material = this.materials.frond;
-        const pivot = new TransformNode(`fp_${node.id}_${f}`, this.scene);
-        pivot.rotation.y = (f / frondCount) * Math.PI * 2;
-        pivot.rotation.z = -0.35 - (f % 2) * 0.16;
-        pivot.parent = crown;
-        frond.position.set(1.55, 0, 0);
-        frond.rotation.x = Math.PI / 2 - 0.32;
-        frond.parent = pivot;
-        if (this.shadowGen && f % 2 === 0) this.shadowGen.addShadowCaster(frond);
-      }
+      const tiers = this.quality === "low" ? [{ n: 5, tilt: -0.36, len: 3.6 }] : [
+        { n: 6, tilt: -0.22, len: 3.5 },
+        { n: 5, tilt: -0.56, len: 3.85 },
+      ];
+      tiers.forEach((tier, tIdx) => {
+        for (let f = 0; f < tier.n; f++) {
+          const frond = MeshBuilder.CreatePlane(`fr_${node.id}_${tIdx}_${f}`, { width: tier.len, height: 1.38 }, this.scene);
+          frond.material = this.materials.frond;
+          const pivot = new TransformNode(`fp_${node.id}_${tIdx}_${f}`, this.scene);
+          pivot.rotation.y = ((f + tIdx * 0.5) / tier.n) * Math.PI * 2;
+          pivot.rotation.z = tier.tilt - (f % 2) * 0.12;
+          pivot.parent = crown;
+          frond.position.set(tier.len * 0.45, 0, 0);
+          frond.rotation.x = Math.PI / 2 - 0.34;
+          frond.parent = pivot;
+          if (this.shadowGen && tIdx === 0 && f % 2 === 0) this.shadowGen.addShadowCaster(frond);
+        }
+      });
     } else if (node.type === "banana") {
       const stalk = MeshBuilder.CreateCylinder(`bs_${node.id}`, { diameter: 0.28, height: 1.8, tessellation: 6 }, this.scene);
       stalk.position.y = 0.85;
       stalk.material = this.materials.leaf;
       stalk.parent = root;
-      for (let i = 0; i < 6; i++) {
-        const leaf = MeshBuilder.CreatePlane(`bl_${node.id}_${i}`, { width: 1.9, height: 0.72 }, this.scene);
+      for (let i = 0; i < 7; i++) {
+        const leaf = MeshBuilder.CreatePlane(`bl_${node.id}_${i}`, { width: 2.3, height: 0.96 }, this.scene);
         const p = new TransformNode(`bp_${node.id}_${i}`, this.scene);
-        p.position.y = 1.6;
-        p.rotation.y = (i / 6) * Math.PI * 2;
-        p.rotation.z = -0.45;
+        p.position.y = 1.65;
+        p.rotation.y = (i / 7) * Math.PI * 2;
+        p.rotation.z = -0.35 - (i % 2) * 0.22;
         p.parent = root;
-        leaf.position.set(0.85, 0, 0);
-        leaf.rotation.x = Math.PI / 2 - 0.2;
+        leaf.position.set(1.02, 0, 0);
+        leaf.rotation.x = Math.PI / 2 - 0.24;
         leaf.material = this.materials.banana;
         leaf.parent = p;
       }
     } else if (node.type === "rock") {
       const rock = MeshBuilder.CreatePolyhedron(`rk_${node.id}`, { type: 2, size: 1.15 }, this.scene);
-      rock.scaling.set(1.25, 0.82, 1.05);
+      rock.scaling.set(1.3, 0.82, 1.08);
       rock.position.y = 0.55;
       rock.material = this.materials.rock;
       rock.parent = root;
+      const sub = MeshBuilder.CreatePolyhedron(`rks_${node.id}`, { type: 2, size: 0.62 }, this.scene);
+      sub.scaling.set(1.15, 0.65, 1.0);
+      sub.position.set(0.85, 0.28, 0.45);
+      sub.rotation.y = 0.9;
+      sub.material = this.materials.rock;
+      sub.parent = root;
       if (this.shadowGen) this.shadowGen.addShadowCaster(rock);
     } else if (node.type === "iron_ore") {
       const base = MeshBuilder.CreatePolyhedron(`io_${node.id}`, { type: 2, size: 0.95 }, this.scene);
@@ -1037,6 +1091,16 @@ export class WorldBuilder {
     const fireGroup = new TransformNode(`fg_${st.id}`, this.scene);
     fireGroup.position.copyFrom(offset);
     fireGroup.parent = entry.root;
+
+    // Warm radial orange ground light pool (Photo 3 & 4!)
+    if (st.type === "campfire") {
+      const glowDisc = MeshBuilder.CreateDisc(`fglow_${st.id}`, { radius: 4.8, tessellation: 24 }, this.scene);
+      glowDisc.rotation.x = Math.PI / 2;
+      glowDisc.position.set(0, -offset.y + 0.06, 0);
+      glowDisc.material = this.materials.fireGlow;
+      glowDisc.parent = fireGroup;
+      glowDisc.isPickable = false;
+    }
 
     const outer = MeshBuilder.CreateCylinder(`fo_${st.id}`, {
       diameterBottom: 0.65,

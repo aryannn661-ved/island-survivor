@@ -679,8 +679,10 @@ export class UIManager {
     const zone = this.content.querySelector("#joyZone");
     const knob = this.content.querySelector("#joyKnob");
     if (zone && knob) {
-      let joyTouchId = null;
-      const maxR = 38;
+      let activePtrId = null;
+      const maxR = 40;
+      const deadzone = 0.1;
+
       const updateJoy = (cx, cy) => {
         const rect = zone.getBoundingClientRect();
         let dx = cx - (rect.left + rect.width / 2);
@@ -690,49 +692,99 @@ export class UIManager {
           dx = (dx / dist) * maxR;
           dy = (dy / dist) * maxR;
         }
-        knob.style.transform = `translate(${dx}px, ${dy}px)`;
-        this.gc.controls.setJoystick(dx / maxR, dy / maxR);
+        knob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        let nx = dx / maxR;
+        let ny = dy / maxR;
+        const mag = Math.hypot(nx, ny);
+        if (mag < deadzone) {
+          nx = 0;
+          ny = 0;
+        } else {
+          // Rescale smoothly outside deadzone so slow walking feels natural
+          const scaled = (mag - deadzone) / (1 - deadzone);
+          nx = (nx / mag) * scaled;
+          ny = (ny / mag) * scaled;
+        }
+        this.gc.controls.setJoystick(nx, ny);
       };
-      zone.addEventListener("touchstart", (e) => {
-        e.stopPropagation();
-        if (joyTouchId === null && e.changedTouches[0]) {
-          joyTouchId = e.changedTouches[0].identifier;
-          updateJoy(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
-        }
-      }, { passive: true });
-      zone.addEventListener("touchmove", (e) => {
-        e.stopPropagation();
-        for (const t of e.changedTouches) {
-          if (t.identifier === joyTouchId) updateJoy(t.clientX, t.clientY);
-        }
-      }, { passive: true });
-      const resetJoy = (e) => {
-        for (const t of e.changedTouches) {
-          if (t.identifier === joyTouchId) {
-            joyTouchId = null;
-            knob.style.transform = "translate(0px, 0px)";
-            this.gc.controls.setJoystick(0, 0);
-          }
-        }
+
+      const reset = () => {
+        activePtrId = null;
+        knob.style.transition = "transform 0.12s ease-out";
+        knob.style.transform = "translate3d(0px, 0px, 0)";
+        this.gc.controls.setJoystick(0, 0);
+        zone.classList.remove("active");
       };
-      zone.addEventListener("touchend", resetJoy, { passive: true });
-      zone.addEventListener("touchcancel", resetJoy, { passive: true });
+
+      zone.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activePtrId !== null) return;
+        activePtrId = e.pointerId;
+        try { zone.setPointerCapture(e.pointerId); } catch {}
+        knob.style.transition = "none";
+        zone.classList.add("active");
+        updateJoy(e.clientX, e.clientY);
+      });
+
+      zone.addEventListener("pointermove", (e) => {
+        if (e.pointerId !== activePtrId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        updateJoy(e.clientX, e.clientY);
+      });
+
+      zone.addEventListener("pointerup", (e) => {
+        if (e.pointerId === activePtrId) {
+          e.preventDefault();
+          reset();
+        }
+      });
+
+      zone.addEventListener("pointercancel", (e) => {
+        if (e.pointerId === activePtrId) reset();
+      });
+
+      zone.addEventListener("lostpointercapture", () => {
+        if (activePtrId !== null) reset();
+      });
     }
 
     const bindHold = (id, fn) => {
       const btn = this.content.querySelector(id);
       if (!btn) return;
-      btn.addEventListener("touchstart", (e) => { e.preventDefault(); fn(true); }, { passive: false });
-      btn.addEventListener("touchend", (e) => { e.preventDefault(); fn(false); }, { passive: false });
-      btn.addEventListener("mousedown", () => fn(true));
-      btn.addEventListener("mouseup", () => fn(false));
+      btn.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        btn.classList.add("pressed");
+        fn(true);
+      });
+      const stop = (e) => {
+        e.stopPropagation();
+        btn.classList.remove("pressed");
+        fn(false);
+      };
+      btn.addEventListener("pointerup", stop);
+      btn.addEventListener("pointercancel", stop);
+      btn.addEventListener("pointerleave", stop);
     };
 
     bindHold("#tBtnSprint", (on) => this.gc.controls.setSprint(on));
-    this.content.querySelector("#tBtnJump")?.addEventListener("touchstart", (e) => { e.preventDefault(); this.gc.controls.queueJump(); }, { passive: false });
-    this.content.querySelector("#tBtnJump")?.addEventListener("click", () => this.gc.controls.queueJump());
-    this.content.querySelector("#tBtnAct")?.addEventListener("click", () => this.gc.triggerInteract());
-    this.content.querySelector("#tBtnAtk")?.addEventListener("click", () => this.gc.triggerAttack());
+    this.content.querySelector("#tBtnJump")?.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.gc.controls.queueJump();
+    });
+    this.content.querySelector("#tBtnAct")?.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.gc.triggerInteract();
+    });
+    this.content.querySelector("#tBtnAtk")?.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.gc.triggerAttack();
+    });
   }
 
   _renderChatBox() {

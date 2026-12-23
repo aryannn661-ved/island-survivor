@@ -135,8 +135,9 @@ export class ControlsManager {
       const dy = e.clientY - this._lastPtrY;
       this._lastPtrX = e.clientX;
       this._lastPtrY = e.clientY;
-      this.camYaw -= dx * 0.0065;
-      this.camPitch = Math.max(0.12, Math.min(1.18, this.camPitch + dy * 0.0055));
+      // In Babylon left-handed world, +yaw swings camera left so the view turns naturally right
+      this.camYaw += dx * 0.0065;
+      this.camPitch = Math.max(0.14, Math.min(1.18, this.camPitch + dy * 0.0055));
     });
 
     window.addEventListener("pointerup", () => {
@@ -148,11 +149,11 @@ export class ControlsManager {
       this.camDist = Math.max(5.5, Math.min(22, this.camDist + e.deltaY * 0.01));
     }, { passive: true });
 
-    // Multi-touch camera drag for Android & iPhone
+    // Multi-touch camera drag for Android & iPhone (only fingers touching the 3D canvas)
     this.canvas.addEventListener("touchstart", (e) => {
       if (!this.enabled) return;
       for (const touch of e.changedTouches) {
-        if (this._camTouchId === null) {
+        if (touch.target === this.canvas && this._camTouchId === null) {
           this._camTouchId = touch.identifier;
           this._lastPtrX = touch.clientX;
           this._lastPtrY = touch.clientY;
@@ -168,8 +169,8 @@ export class ControlsManager {
           const dy = touch.clientY - this._lastPtrY;
           this._lastPtrX = touch.clientX;
           this._lastPtrY = touch.clientY;
-          this.camYaw -= dx * 0.0075;
-          this.camPitch = Math.max(0.14, Math.min(1.15, this.camPitch + dy * 0.006));
+          this.camYaw += dx * 0.0072;
+          this.camPitch = Math.max(0.16, Math.min(1.14, this.camPitch + dy * 0.0058));
         }
       }
     }, { passive: true });

@@ -550,10 +550,11 @@ export class GameController {
       const isSailing = me.status === "sailing";
       const inWater = !isSailing && groundH < WATER_LEVEL - 0.15;
 
+      // Exact Babylon.js left-handed camera basis: forward = (-sin, -cos), right = up × forward = (-cos, +sin)
       const forwardX = -Math.sin(this.controls.camYaw);
       const forwardZ = -Math.cos(this.controls.camYaw);
-      const rightX = Math.cos(this.controls.camYaw);
-      const rightZ = -Math.sin(this.controls.camYaw);
+      const rightX = -Math.cos(this.controls.camYaw);
+      const rightZ = Math.sin(this.controls.camYaw);
 
       const moveDirX = forwardX * input.z + rightX * input.x;
       const moveDirZ = forwardZ * input.z + rightZ * input.x;

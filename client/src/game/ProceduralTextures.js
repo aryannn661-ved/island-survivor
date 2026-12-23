@@ -248,6 +248,104 @@ export function createSailTexture(scene) {
   return tex;
 }
 
+export function createBananaLeafTexture(scene) {
+  const tex = new DynamicTexture("bananaLeafTex", { width: 256, height: 128 }, scene, true);
+  const ctx = tex.getContext();
+  ctx.clearRect(0, 0, 256, 128);
+
+  const grad = ctx.createLinearGradient(0, 0, 256, 0);
+  grad.addColorStop(0, "#3b7520");
+  grad.addColorStop(0.55, "#599b2a");
+  grad.addColorStop(1, "#74ad33");
+  ctx.fillStyle = grad;
+
+  ctx.beginPath();
+  ctx.moveTo(0, 64);
+  ctx.quadraticCurveTo(85, 6, 210, 18);
+  ctx.quadraticCurveTo(250, 40, 252, 64);
+  ctx.quadraticCurveTo(248, 92, 206, 110);
+  ctx.quadraticCurveTo(88, 122, 0, 64);
+  ctx.closePath();
+  ctx.fill();
+
+  // Natural wind-split notches (iconic tropical banana leaves!)
+  ctx.globalCompositeOperation = "destination-out";
+  [76, 130, 178].forEach((nx, i) => {
+    ctx.beginPath();
+    ctx.moveTo(nx, i % 2 === 0 ? 0 : 128);
+    ctx.lineTo(nx + 7, 64);
+    ctx.lineTo(nx + 13, i % 2 === 0 ? 0 : 128);
+    ctx.fill();
+  });
+  ctx.globalCompositeOperation = "source-over";
+
+  // Bright center midrib & lateral leaf veins
+  ctx.strokeStyle = "#8bc24d";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, 64);
+  ctx.lineTo(246, 64);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(180,225,110,0.45)";
+  ctx.lineWidth = 1.5;
+  for (let x = 22; x < 228; x += 18) {
+    ctx.beginPath();
+    ctx.moveTo(x, 64);
+    ctx.lineTo(x + 14, 18);
+    ctx.moveTo(x, 64);
+    ctx.lineTo(x + 14, 110);
+    ctx.stroke();
+  }
+  tex.hasAlpha = true;
+  tex.update();
+  return tex;
+}
+
+export function createRockTexture(scene) {
+  const size = 256;
+  const tex = new DynamicTexture("rockTex", { width: size, height: size }, scene, true);
+  const ctx = tex.getContext();
+  ctx.fillStyle = "#7a7368";
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 420; i++) {
+    const x = noise(i, 3.1) * size;
+    const y = noise(4.7, i) * size;
+    const r = 4 + noise(i, i * 0.3) * 18;
+    const tone = noise(i * 0.7, 9.2);
+    if (tone > 0.76) {
+      ctx.fillStyle = "rgba(210,198,176,0.22)"; // warm sunlit mineral
+    } else if (tone < 0.25) {
+      ctx.fillStyle = "rgba(44,40,36,0.26)"; // crevice shade
+    } else if (tone > 0.62 && y < size * 0.45) {
+      ctx.fillStyle = "rgba(88,118,62,0.2)"; // subtle coastal moss
+    } else {
+      ctx.fillStyle = "rgba(116,104,88,0.2)";
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  tex.update();
+  tex.wrapU = tex.wrapV = 1;
+  return tex;
+}
+
+export function createRadialGlowTexture(scene, inner = "rgba(255,180,75,0.55)", outer = "rgba(255,110,20,0)") {
+  const tex = new DynamicTexture(`glow_${inner.slice(5, 14)}`, { width: 128, height: 128 }, scene, false);
+  const ctx = tex.getContext();
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0, inner);
+  grad.addColorStop(0.55, inner.replace(/[\d.]+\)$/, "0.22)"));
+  grad.addColorStop(1, outer);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  tex.hasAlpha = true;
+  tex.update();
+  return tex;
+}
+
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
