@@ -20,6 +20,8 @@ import "@babylonjs/core/Particles/particleSystemComponent.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture.js";
 import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration.js";
+import { GlowLayer } from "@babylonjs/core/Layers/glowLayer.js";
+import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js";
 import {
   CAVE_CENTER,
   DOCK_POS,
@@ -56,6 +58,7 @@ export class WorldBuilder {
     this.materials = {};
     this.nodeMeshes = new Map();
     this.structureMeshes = new Map();
+    this.shadowCasters = [];
     this.campLights = [];
     this.flames = [];
     this.oceanMat = null;
@@ -63,6 +66,12 @@ export class WorldBuilder {
     this.sunLight = null;
     this.hemiLight = null;
     this.shadowGen = null;
+    this.glowLayer = null;
+    this.pipeline = null;
+    this.waterQuality = quality === "low" ? 0.0 : 1.0;
+    this.fogMult = 1.0;
+    this.sparkEmitRate = quality === "low" ? 12 : quality === "medium" ? 20 : 28;
+    this.rainMult = quality === "low" ? 0.5 : quality === "medium" ? 0.85 : 1.25;
     this.boatRoot = null;
     this.boatSail = null;
     this.lighthouseBeam = null;
@@ -75,6 +84,112 @@ export class WorldBuilder {
     this.buildGhost = null;
     this.sparkTex = null;
     this.smokeTex = null;
+  }
+
+  _addShadowCaster(mesh) {
+    if (!mesh) return;
+    this.shadowCasters.push(mesh);
+    if (this.shadowGen) {
+      try { this.shadowGen.addShadowCaster(mesh); } catch {}
+    }
+  }
+
+  applyGraphicsSettings(settings, camera) {
+    if (!settings) return;
+    this.quality = settings.preset === "ultra" ? "high" : settings.preset;
+    this.waterQuality = settings.waterQuality === "high" ? 1.0 : 0.0;
+    this.fogMult = settings.viewDistance === "far" ? 0.68 : settings.viewDistance === "short" ? 1.5 : 1.0;
+    this.sparkEmitRate = settings.particles === "low" ? 10 : settings.particles === "normal" ? 20 : 32;
+    this.rainMult = settings.particles === "low" ? 0.45 : settings.particles === "normal" ? 0.9 : 1.35;
+
+    // Live image processing (ACES Filmic tone mapping)
+    const ipc = this.scene.imageProcessingConfiguration;
+    ipc.toneMappingEnabled = true;
+    ipc.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+    ipc.exposure = settings.exposure ?? 1.08;
+    ipc.contrast = settings.contrast ?? 1.14;
+
+    // Camera FOV & view distance
+    if (camera) {
+      camera.fov = ((settings.fov || 62) * Math.PI) / 180;
+      camera.maxZ = settings.viewDistance === "far" ? 650 : settings.viewDistance === "short" ? 320 : 480;
+    }
+
+    // Live shadows (Off / 1024 / 2048)
+    const desiredSize = settings.shadows === "2048" ? 2048 : settings.shadows === "1024" ? 1024 : 0;
+    const currentSize = this.shadowGen ? this.shadowGen.getShadowMap()?.getSize()?.width || 0 : 0;
+    if (desiredSize === 0 && this.shadowGen) {
+      this.shadowGen.dispose();
+      this.shadowGen = null;
+    } else if (desiredSize > 0 && desiredSize !== currentSize && this.sunLight) {
+      if (this.shadowGen) this.shadowGen.dispose();
+      this.shadowGen = new ShadowGenerator(desiredSize, this.sunLight);
+      this.shadowGen.useBlurExponentialShadowMap = true;
+      this.shadowGen.blurKernel = desiredSize >= 2048 ? 18 : 12;
+      this.shadowGen.bias = 0.0012;
+      this.shadowGen.normalBias = 0.02;
+      for (const m of this.shadowCasters) {
+        if (m && !m.isDisposed()) {
+          try { this.shadowGen.addShadowCaster(m); } catch {}
+        }
+      }
+    }
+
+    // Live GlowLayer for fire, torches, cave crystals & lighthouse beacon
+    if (settings.bloom) {
+      if (!this.glowLayer) {
+        try {
+          this.glowLayer = new GlowLayer("islandGlow", this.scene, {
+            mainTextureFixedSize: 256,
+            blurKernelSize: 24,
+          });
+          this.glowLayer.intensity = 0.42;
+        } catch {
+          this.glowLayer = null;
+        }
+      }
+      if (this.glowLayer) this.glowLayer.isEnabled = true;
+    } else if (this.glowLayer) {
+      this.glowLayer.isEnabled = false;
+    }
+
+    // Live post-processing pipeline (FXAA, Bloom, Sharpen)
+    if (camera) {
+      const wantPipe = Boolean(settings.antialias || settings.bloom || settings.sharpen);
+      if (wantPipe && !this.pipeline) {
+        try {
+          this.pipeline = new DefaultRenderingPipeline("islandPipeline", true, this.scene, [camera]);
+          this.pipeline.samples = settings.preset === "ultra" ? 4 : 1;
+          this.pipeline.imageProcessingEnabled = false; // managed directly on scene IPC
+        } catch {
+          this.pipeline = null;
+        }
+      }
+      if (this.pipeline) {
+        this.pipeline.fxaaEnabled = Boolean(settings.antialias);
+        this.pipeline.bloomEnabled = Boolean(settings.bloom);
+        this.pipeline.bloomThreshold = 0.82;
+        this.pipeline.bloomWeight = settings.preset === "ultra" ? 0.24 : 0.16;
+        this.pipeline.bloomKernel = 32;
+        this.pipeline.sharpenEnabled = Boolean(settings.sharpen);
+        if (this.pipeline.sharpen) {
+          this.pipeline.sharpen.edgeAmount = settings.preset === "ultra" ? 0.22 : 0.14;
+          this.pipeline.sharpen.colorAmount = 1.0;
+        }
+      }
+    }
+
+    // Update ocean water quality uniform immediately
+    if (this.oceanMat) {
+      this.oceanMat.setFloat("uWaterQuality", this.waterQuality);
+    }
+
+    // Update live campfire/torch particle emit rates
+    this.structureMeshes.forEach((entry) => {
+      if (entry.particles && entry.fireGroup?.isEnabled()) {
+        entry.particles.emitRate = this.sparkEmitRate;
+      }
+    });
   }
 
   buildBaseWorld() {
@@ -677,11 +792,9 @@ export class WorldBuilder {
     buoy.material = buoyMat;
     buoy.parent = root;
 
-    if (this.shadowGen) {
-      this.shadowGen.addShadowCaster(deck);
-      this.shadowGen.addShadowCaster(mast);
-      this.shadowGen.addShadowCaster(crate);
-    }
+    this._addShadowCaster(deck);
+    this._addShadowCaster(mast);
+    this._addShadowCaster(crate);
 
     this.boatRoot = root;
   }
@@ -935,7 +1048,7 @@ export class WorldBuilder {
         seg.rotation.z = -lean * (0.4 + i * 0.18);
         seg.material = this.materials.palmBark;
         seg.parent = root;
-        if (this.shadowGen && i === 2) this.shadowGen.addShadowCaster(seg);
+        if (i === 2) this._addShadowCaster(seg);
         tx += Math.sin(lean * (0.4 + i * 0.18)) * 1.48;
         ty += Math.cos(lean * (0.4 + i * 0.18)) * 1.48;
       }
@@ -967,13 +1080,13 @@ export class WorldBuilder {
           frond.position.set(tier.len * 0.45, 0, 0);
           frond.rotation.x = Math.PI / 2 - 0.34;
           frond.parent = pivot;
-          if (this.shadowGen && tIdx === 0 && f % 2 === 0) this.shadowGen.addShadowCaster(frond);
+          if (tIdx === 0 && f % 2 === 0) this._addShadowCaster(frond);
         }
       });
     } else if (node.type === "banana") {
-      const stalk = MeshBuilder.CreateCylinder(`bs_${node.id}`, { diameter: 0.28, height: 1.8, tessellation: 6 }, this.scene);
-      stalk.position.y = 0.85;
-      stalk.material = this.materials.leaf;
+      const stalk = MeshBuilder.CreateCylinder(`bs_${node.id}`, { diameterBottom: 0.34, diameterTop: 0.24, height: 1.85, tessellation: 7 }, this.scene);
+      stalk.position.y = 0.88;
+      stalk.material = this.materials.palmBark;
       stalk.parent = root;
       for (let i = 0; i < 7; i++) {
         const leaf = MeshBuilder.CreatePlane(`bl_${node.id}_${i}`, { width: 2.3, height: 0.96 }, this.scene);
@@ -999,7 +1112,7 @@ export class WorldBuilder {
       sub.rotation.y = 0.9;
       sub.material = this.materials.rock;
       sub.parent = root;
-      if (this.shadowGen) this.shadowGen.addShadowCaster(rock);
+      this._addShadowCaster(rock);
     } else if (node.type === "iron_ore") {
       const base = MeshBuilder.CreatePolyhedron(`io_${node.id}`, { type: 2, size: 0.95 }, this.scene);
       base.position.y = 0.45;
@@ -1083,10 +1196,10 @@ export class WorldBuilder {
       entry.light.setEnabled(Boolean(st.lit));
     }
     if (entry.particles) {
-      entry.particles.emitRate = st.lit ? 22 : 0;
+      entry.particles.emitRate = st.lit ? this.sparkEmitRate : 0;
     }
     if (entry.smoke) {
-      entry.smoke.emitRate = st.lit ? 8 : 0;
+      entry.smoke.emitRate = st.lit ? Math.max(3, Math.round(this.sparkEmitRate * 0.35)) : 0;
     }
   }
 
@@ -1126,7 +1239,7 @@ export class WorldBuilder {
         beam.material = this.materials.darkTimber;
         beam.parent = root;
       }
-      if (this.shadowGen) this.shadowGen.addShadowCaster(wall);
+      this._addShadowCaster(wall);
     } else if (st.type === "doorway") {
       const left = MeshBuilder.CreateBox(`dl_${st.id}`, { width: 0.95, height: 3.0, depth: 0.58 }, this.scene);
       left.position.set(-1.12, 1.5, 0);
@@ -1401,7 +1514,7 @@ export class WorldBuilder {
     const b = Math.min(1, nightFogB + (dayFogB - nightFogB) * daylight * stormDim);
     this.scene.fogColor.set(r, g, b);
     this.scene.clearColor.set(r, g, b, 1);
-    const fogD = weather === "storm" ? 0.0085 : weather === "rain" ? 0.0056 : 0.0028;
+    const fogD = (weather === "storm" ? 0.0082 : weather === "rain" ? 0.0054 : 0.0024) * this.fogMult;
     this.scene.fogDensity = fogD;
 
     // Drive custom GLSL reef ocean shader uniforms
@@ -1411,16 +1524,17 @@ export class WorldBuilder {
       this.oceanMat.setVector3("uCameraPos", camPos);
       this.oceanMat.setVector3("uSunDir", sunDir);
       this.oceanMat.setColor3("uSunColor", this.sunLight.diffuse);
-      this.oceanMat.setColor3("uSkyColor", new Color3(0.56 + twilight * 0.16, 0.76, 0.90 - twilight * 0.14));
+      this.oceanMat.setColor3("uSkyColor", new Color3(0.36 + twilight * 0.24, 0.72, 0.96 - twilight * 0.18));
       this.oceanMat.setColor3("uFogColor", this.scene.fogColor);
       this.oceanMat.setFloat("uFogDensity", fogD);
       this.oceanMat.setFloat("uDaylight", daylight * stormDim);
+      this.oceanMat.setFloat("uWaterQuality", this.waterQuality);
     }
 
     if (this.skyDome?.material) {
       this.skyDome.material.emissiveColor.set(0, 0, 0);
       if (this.skyDome.material.emissiveTexture) {
-        this.skyDome.material.emissiveTexture.level = Math.max(0.14, daylight * (0.95 - (1 - stormDim) * 0.35));
+        this.skyDome.material.emissiveTexture.level = Math.max(0.14, daylight * (1.08 - (1 - stormDim) * 0.36));
       }
     }
 
@@ -1433,7 +1547,8 @@ export class WorldBuilder {
       if (focusPos) {
         this.rainSystem.emitter.set(focusPos.x, focusPos.y + 18, focusPos.z);
       }
-      this.rainSystem.emitRate = weather === "storm" ? 360 : weather === "rain" ? 180 : 0;
+      const baseRain = weather === "storm" ? 360 : weather === "rain" ? 180 : 0;
+      this.rainSystem.emitRate = Math.round(baseRain * this.rainMult);
     }
   }
 

@@ -27,8 +27,13 @@ export class ControlsManager {
     this._camTouchId = null;
     this.enabled = false;
     this.chatFocused = false;
+    this.sensitivity = 1.0;
 
     this._bindEvents();
+  }
+
+  setSensitivity(mult) {
+    this.sensitivity = Math.max(0.4, Math.min(2.2, Number(mult) || 1.0));
   }
 
   setEnabled(on) {
@@ -89,32 +94,33 @@ export class ControlsManager {
   _bindEvents() {
     window.addEventListener("keydown", (e) => {
       if (this.chatFocused) {
-        if (e.code === "Escape") this.cb.onEscape?.();
+        if (e.code === "Escape" || e.key === "Escape") this.cb.onEscape?.();
         return;
       }
       if (!this.enabled) return;
 
+      const k = typeof e.key === "string" ? e.key.toLowerCase() : "";
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
         e.preventDefault();
       }
       this.keys.add(e.code);
 
-      if (e.code === "Space") this.jumpQueued = true;
-      if (e.code === "KeyE") this.cb.onInteract?.();
-      if (e.code === "KeyF") this.cb.onAttack?.();
-      if (e.code === "KeyB") this.cb.onToggleBuild?.();
-      if (e.code === "KeyC") this.cb.onToggleCraft?.();
-      if (e.code === "KeyM") this.cb.onToggleMap?.();
-      if (e.code === "KeyT" || e.code === "Enter") {
+      if (e.code === "Space" || k === " ") this.jumpQueued = true;
+      if (e.code === "KeyE" || k === "e") this.cb.onInteract?.();
+      if (e.code === "KeyF" || k === "f") this.cb.onAttack?.();
+      if (e.code === "KeyB" || k === "b") this.cb.onToggleBuild?.();
+      if (e.code === "KeyC" || k === "c") this.cb.onToggleCraft?.();
+      if (e.code === "KeyM" || k === "m") this.cb.onToggleMap?.();
+      if (e.code === "KeyT" || k === "t" || e.code === "Enter" || e.key === "Enter") {
         e.preventDefault();
         this.cb.onFocusChat?.();
       }
-      if (e.code === "Escape") this.cb.onEscape?.();
-      if (e.code === "Digit1") this.cb.onHotbar?.(0);
-      if (e.code === "Digit2") this.cb.onHotbar?.(1);
-      if (e.code === "Digit3") this.cb.onHotbar?.(2);
-      if (e.code === "Digit4") this.cb.onHotbar?.(3);
-      if (e.code === "Digit5") this.cb.onHotbar?.(4);
+      if (e.code === "Escape" || e.key === "Escape") this.cb.onEscape?.();
+      if (e.code === "Digit1" || k === "1") this.cb.onHotbar?.(0);
+      if (e.code === "Digit2" || k === "2") this.cb.onHotbar?.(1);
+      if (e.code === "Digit3" || k === "3") this.cb.onHotbar?.(2);
+      if (e.code === "Digit4" || k === "4") this.cb.onHotbar?.(3);
+      if (e.code === "Digit5" || k === "5") this.cb.onHotbar?.(4);
     });
 
     window.addEventListener("keyup", (e) => {
@@ -136,8 +142,8 @@ export class ControlsManager {
       this._lastPtrX = e.clientX;
       this._lastPtrY = e.clientY;
       // In Babylon left-handed world, +yaw swings camera left so the view turns naturally right
-      this.camYaw += dx * 0.0065;
-      this.camPitch = Math.max(0.14, Math.min(1.18, this.camPitch + dy * 0.0055));
+      this.camYaw += dx * 0.0065 * this.sensitivity;
+      this.camPitch = Math.max(0.14, Math.min(1.18, this.camPitch + dy * 0.0055 * this.sensitivity));
     });
 
     window.addEventListener("pointerup", () => {
@@ -169,8 +175,8 @@ export class ControlsManager {
           const dy = touch.clientY - this._lastPtrY;
           this._lastPtrX = touch.clientX;
           this._lastPtrY = touch.clientY;
-          this.camYaw += dx * 0.0072;
-          this.camPitch = Math.max(0.16, Math.min(1.14, this.camPitch + dy * 0.0058));
+          this.camYaw += dx * 0.0072 * this.sensitivity;
+          this.camPitch = Math.max(0.16, Math.min(1.14, this.camPitch + dy * 0.0058 * this.sensitivity));
         }
       }
     }, { passive: true });

@@ -13,6 +13,7 @@ import {
 } from "@shared/constants.js";
 import { escapeHtml } from "@shared/sanitize.js";
 import { LocalSimulation } from "../game/LocalSimulation.js";
+import { getDefaultSettings, QUALITY_PRESETS } from "../game/GraphicsSettings.js";
 import { renderAvatarSvg } from "./AvatarArt.js";
 
 const PREFS_KEY = "island_survivor_profile_v2";
@@ -82,6 +83,43 @@ export class UIManager {
     this.connLayer = document.createElement("div");
     this.connLayer.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:35;";
     this.root.appendChild(this.connLayer);
+
+    this.fpsBadge = document.createElement("button");
+    this.fpsBadge.type = "button";
+    this.fpsBadge.id = "fpsBadge";
+    this.fpsBadge.className = "fps-badge";
+    this.fpsBadge.title = "Open Graphics & Performance Settings";
+    this.fpsBadge.addEventListener("click", () => this.togglePanel("settings"));
+    document.body.appendChild(this.fpsBadge);
+    this.updateFpsBadge(this.gc.getPerfStats());
+  }
+
+  onSettingsChanged(settings) {
+    if (this.fpsBadge) {
+      this.fpsBadge.classList.toggle("hidden", !settings.showFps);
+    }
+    const titleBtn = this.content.querySelector("#btnTitleSettings");
+    if (titleBtn) {
+      titleBtn.textContent = `Settings: ${settings.preset.toUpperCase()} • ${settings.resolution === "1080p" ? "1080P" : settings.resolution.toUpperCase()}`;
+    }
+  }
+
+  updateFpsBadge(perf) {
+    if (!this.fpsBadge || !perf) return;
+    const show = Boolean(this.gc.settings?.showFps);
+    this.fpsBadge.classList.toggle("hidden", !show);
+    if (!show) return;
+    this.fpsBadge.classList.toggle("fps-mid", perf.fps >= 30 && perf.fps < 50);
+    this.fpsBadge.classList.toggle("fps-low", perf.fps < 30);
+    const pingPart = perf.mode === "multi" && perf.ping > 0 ? `<span class="fps-sep">|</span><span>${perf.ping}ms</span>` : "";
+    const resLabel = `${perf.width}×${perf.height}`;
+    this.fpsBadge.innerHTML = `<span>${perf.fps} FPS</span><span class="fps-sep">|</span><span>${perf.frameMs}ms</span><span class="fps-sep">|</span><span class="fps-res">${resLabel}</span>${pingPart}`;
+    if (this.activeModal === "info") {
+      const box = this.modalLayer.querySelector("#infoLiveFps");
+      if (box) box.textContent = `${perf.fps} FPS (${perf.frameMs} ms)`;
+      const rbox = this.modalLayer.querySelector("#infoLiveRes");
+      if (rbox) rbox.textContent = resLabel;
+    }
   }
 
   toast(kind, text) {
@@ -308,8 +346,11 @@ export class UIManager {
         </div>
 
         <div class="title-footer">
-          <span>Controls: WASD / Joystick • Drag to look • E Gather/Interact • B Build • C Craft • T Chat</span>
-          <button class="btn btn-sm" id="btnTitleSettings">Graphics: ${this.gc.quality.toUpperCase()}</button>
+          <span>Controls: WASD / Joystick • Drag to look • E Gather • B Build • C Craft • M Map • T Chat</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+            <button class="btn btn-sm" id="btnTitleSettings">Settings: ${this.gc.settings.preset.toUpperCase()} • ${this.gc.settings.resolution === "1080p" ? "1080P" : this.gc.settings.resolution.toUpperCase()}</button>
+            <button class="btn btn-sm" id="btnTitleInfo">Info</button>
+          </div>
         </div>
       </div>
     `;
@@ -324,9 +365,10 @@ export class UIManager {
       this.gc.enterMultiplayerLobby();
     });
     this.content.querySelector("#btnTitleSettings")?.addEventListener("click", () => {
-      const next = this.gc.quality === "low" ? "medium" : this.gc.quality === "medium" ? "high" : "low";
-      this.gc.setQuality(next);
-      this.render();
+      this.togglePanel("settings");
+    });
+    this.content.querySelector("#btnTitleInfo")?.addEventListener("click", () => {
+      this.togglePanel("info");
     });
   }
 
@@ -1213,12 +1255,150 @@ export class UIManager {
           </div>
         </div>
       `;
+    } else if (this.activeModal === "settings") {
+      const s = this.gc.settings;
+      title = "Graphics & Performance Settings";
+      body = `
+        <div class="preset-row">
+          ${[
+            ["low", "Low", "Battery Saver"],
+            ["medium", "Medium", "Balanced"],
+            ["high", "High", "HD Quality"],
+            ["ultra", "Ultra", "1080p+ Max"],
+          ]
+            .map(
+              ([id, name, sub]) => `
+            <button type="button" class="preset-btn ${s.preset === id ? "active" : ""}" data-preset="${id}">
+              ${name}<small>${sub}</small>
+            </button>`
+            )
+            .join("")}
+        </div>
+        <div class="settings-grid">
+          <div class="setting-row">
+            <div><label for="setRes">Resolution</label><small>Render buffer target</small></div>
+            <select id="setRes">
+              <option value="auto" ${s.resolution === "auto" ? "selected" : ""}>Auto</option>
+              <option value="720p" ${s.resolution === "720p" ? "selected" : ""}>720p</option>
+              <option value="1080p" ${s.resolution === "1080p" ? "selected" : ""}>1080p Full HD</option>
+              <option value="native" ${s.resolution === "native" ? "selected" : ""}>Native DPR</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><label for="setShadows">Shadows</label><small>Live sunlight shadow map</small></div>
+            <select id="setShadows">
+              <option value="off" ${s.shadows === "off" ? "selected" : ""}>Off</option>
+              <option value="1024" ${s.shadows === "1024" ? "selected" : ""}>Medium (1024)</option>
+              <option value="2048" ${s.shadows === "2048" ? "selected" : ""}>High (2048)</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><label for="setWater">Water Quality</label><small>Caustics & double foam</small></div>
+            <select id="setWater">
+              <option value="fast" ${s.waterQuality === "fast" ? "selected" : ""}>Fast</option>
+              <option value="high" ${s.waterQuality === "high" ? "selected" : ""}>High (Reef FX)</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><label for="setDist">View Distance</label><small>Horizon fog & draw range</small></div>
+            <select id="setDist">
+              <option value="short" ${s.viewDistance === "short" ? "selected" : ""}>Short</option>
+              <option value="normal" ${s.viewDistance === "normal" ? "selected" : ""}>Normal</option>
+              <option value="far" ${s.viewDistance === "far" ? "selected" : ""}>Far</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><label for="setParticles">Particles</label><small>Sparks, smoke & rain</small></div>
+            <select id="setParticles">
+              <option value="low" ${s.particles === "low" ? "selected" : ""}>Low</option>
+              <option value="normal" ${s.particles === "normal" ? "selected" : ""}>Normal</option>
+              <option value="high" ${s.particles === "high" ? "selected" : ""}>High</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><label for="setFpsCap">FPS Cap</label><small>Save heat on phones</small></div>
+            <select id="setFpsCap">
+              <option value="0" ${s.fpsCap === 0 ? "selected" : ""}>Uncapped</option>
+              <option value="60" ${s.fpsCap === 60 ? "selected" : ""}>60 FPS</option>
+              <option value="30" ${s.fpsCap === 30 ? "selected" : ""}>30 FPS</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><label for="setShowFps">Show FPS Counter</label><small>Live FPS, ms & resolution</small></div>
+            <input type="checkbox" class="toggle-switch" id="setShowFps" ${s.showFps ? "checked" : ""} />
+          </div>
+          <div class="setting-row">
+            <div><label for="setAA">Anti-Aliasing (FXAA)</label><small>Smooth jagged edges</small></div>
+            <input type="checkbox" class="toggle-switch" id="setAA" ${s.antialias ? "checked" : ""} />
+          </div>
+          <div class="setting-row">
+            <div><label for="setBloom">Bloom & Glow</label><small>Fire, crystal & beacon glow</small></div>
+            <input type="checkbox" class="toggle-switch" id="setBloom" ${s.bloom ? "checked" : ""} />
+          </div>
+          <div class="setting-row">
+            <div><label for="setSharpen">Crisp Sharpening</label><small>1080p edge clarity boost</small></div>
+            <input type="checkbox" class="toggle-switch" id="setSharpen" ${s.sharpen ? "checked" : ""} />
+          </div>
+          <div class="setting-row">
+            <div><label for="setAdaptive">Adaptive Resolution</label><small>Auto-smooth FPS drops</small></div>
+            <input type="checkbox" class="toggle-switch" id="setAdaptive" ${s.adaptiveRes ? "checked" : ""} />
+          </div>
+          <div class="setting-row">
+            <div><label for="setFov">Camera FOV (<span id="valFov">${s.fov}°</span>)</label><small>Field of view</small></div>
+            <input type="range" id="setFov" min="50" max="88" step="1" value="${s.fov}" />
+          </div>
+          <div class="setting-row" style="grid-column:1 / -1;">
+            <div><label for="setSens">Camera Sensitivity (<span id="valSens">${s.sensitivity.toFixed(1)}×</span>)</label><small>Touch & mouse look speed</small></div>
+            <input type="range" id="setSens" min="0.4" max="2.2" step="0.1" value="${s.sensitivity}" style="width:160px;" />
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;margin-top:14px;">
+          <button class="btn btn-sm" id="btnResetSettings">Reset Defaults</button>
+          <button class="btn btn-lagoon btn-sm" id="btnOpenInfoFromSettings">Graphics & Game Info</button>
+        </div>
+      `;
+    } else if (this.activeModal === "info") {
+      const info = this.gc.getGraphicsInfo();
+      title = "Game Info & Live Graphics";
+      body = `
+        <div class="info-stats-grid">
+          <div class="info-stat-box"><span>Live FPS</span><strong id="infoLiveFps">${info.fps} FPS (${info.frameMs} ms)</strong></div>
+          <div class="info-stat-box"><span>Render Resolution</span><strong id="infoLiveRes">${info.width}×${info.height}</strong></div>
+          <div class="info-stat-box"><span>Quality Preset</span><strong>${escapeHtml(info.preset.toUpperCase())} (${escapeHtml(info.resolution.toUpperCase())})</strong></div>
+          <div class="info-stat-box"><span>WebGL Engine</span><strong>${escapeHtml(info.webgl)} • DPR ${info.dpr}×</strong></div>
+          <div class="info-stat-box"><span>Active Meshes</span><strong>${info.activeMeshes}</strong></div>
+          <div class="info-stat-box"><span>Audio</span><strong>${this.gc.sound.muted ? "Muted" : "Enabled"}</strong></div>
+          <div class="info-stat-box" style="grid-column:1 / -1;"><span>GPU Renderer</span><strong>${escapeHtml(info.gpu)}</strong></div>
+        </div>
+        <div class="guide-list">
+          <div class="guide-card">
+            <strong>PC Controls</strong>
+            WASD / Arrows move • Shift sprint • Space jump • Drag mouse to look • Scroll zoom • E gather/interact • F attack • B build • C craft • M map • T/Enter chat • 1–5 hotbar.
+          </div>
+          <div class="guide-card">
+            <strong>Mobile Controls</strong>
+            Left virtual joystick move • Drag ocean/sky to turn camera • Act button gather/revive/open • Jump/Run/Hit buttons • Tap minimap for Island Map.
+          </div>
+          <div class="guide-card">
+            <strong>Survival Objectives</strong>
+            Gather Timber, Sandstone & Cave Crystals. Light Campfires to cook meals & heal. Repair the dock Sailboat to 100% and sail to Lighthouse Island.
+          </div>
+          <div class="guide-card">
+            <strong>Multiplayer & Developer</strong>
+            Up to 8 players (4 target). Create private/public rooms, revive downed friends, share items & storage. Built by <b>${escapeHtml(DEVELOPER_NAME)}</b> with Babylon.js & Colyseus.
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px;">
+          <button class="btn btn-amber btn-sm" id="btnOpenSettingsFromInfo">Graphics Settings</button>
+        </div>
+      `;
     } else if (this.activeModal === "pause") {
       title = this.mode === "multi" ? `Room ${escapeHtml(this.hudSnap?.roomCode || "")}` : "Game Menu";
       body = `
         <div style="display:flex;flex-direction:column;gap:10px;max-width:340px;margin:0 auto;">
           <button class="btn btn-amber" id="btnResume">Resume Game</button>
-          <button class="btn" id="btnQuality">Graphics Quality: ${this.gc.quality.toUpperCase()}</button>
+          <button class="btn btn-lagoon" id="btnOpenSettings">Graphics & Performance (${this.gc.settings.preset.toUpperCase()})</button>
+          <button class="btn" id="btnOpenInfo">Game Info & Controls</button>
           <button class="btn" id="btnMuteAudio">${this.gc.sound.muted ? "Unmute Audio" : "Mute Audio"}</button>
           ${this.mode === "solo" ? `<button class="btn btn-lagoon" id="btnSaveSolo">Save Progress</button>` : ""}
           ${this.mode === "multi" ? `<button class="btn" id="btnCopyRoomCode">Copy Room Code</button>` : ""}
@@ -1285,10 +1465,80 @@ export class UIManager {
       if (this.mode === "solo") this.renderModal();
     }));
 
+    // Graphics & Performance Settings bindings
+    this.modalLayer.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+      const preset = b.dataset.preset;
+      if (QUALITY_PRESETS[preset]) {
+        this.gc.applyGraphicsPreset(preset);
+        this.renderModal();
+      }
+    }));
+    this.modalLayer.querySelector("#setRes")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ resolution: e.target.value });
+    });
+    this.modalLayer.querySelector("#setShadows")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ shadows: e.target.value });
+    });
+    this.modalLayer.querySelector("#setWater")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ waterQuality: e.target.value });
+    });
+    this.modalLayer.querySelector("#setDist")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ viewDistance: e.target.value });
+    });
+    this.modalLayer.querySelector("#setParticles")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ particles: e.target.value });
+    });
+    this.modalLayer.querySelector("#setFpsCap")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ fpsCap: Number(e.target.value) || 0 });
+    });
+    this.modalLayer.querySelector("#setShowFps")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ showFps: e.target.checked });
+    });
+    this.modalLayer.querySelector("#setAA")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ antialias: e.target.checked });
+    });
+    this.modalLayer.querySelector("#setBloom")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ bloom: e.target.checked });
+    });
+    this.modalLayer.querySelector("#setSharpen")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ sharpen: e.target.checked });
+    });
+    this.modalLayer.querySelector("#setAdaptive")?.addEventListener("change", (e) => {
+      this.gc.updateGraphicsSettings({ adaptiveRes: e.target.checked });
+    });
+    this.modalLayer.querySelector("#setFov")?.addEventListener("input", (e) => {
+      const fov = Number(e.target.value);
+      const lbl = this.modalLayer.querySelector("#valFov");
+      if (lbl) lbl.textContent = `${fov}°`;
+      this.gc.updateGraphicsSettings({ fov });
+    });
+    this.modalLayer.querySelector("#setSens")?.addEventListener("input", (e) => {
+      const sensitivity = Number(e.target.value);
+      const lbl = this.modalLayer.querySelector("#valSens");
+      if (lbl) lbl.textContent = `${sensitivity.toFixed(1)}×`;
+      this.gc.updateGraphicsSettings({ sensitivity });
+    });
+    this.modalLayer.querySelector("#btnResetSettings")?.addEventListener("click", () => {
+      this.gc.updateGraphicsSettings(getDefaultSettings());
+      this.toast("ok", "Graphics settings reset to defaults.");
+      this.renderModal();
+    });
+    this.modalLayer.querySelector("#btnOpenInfoFromSettings")?.addEventListener("click", () => {
+      this.activeModal = "info";
+      this.renderModal();
+    });
+    this.modalLayer.querySelector("#btnOpenSettingsFromInfo")?.addEventListener("click", () => {
+      this.activeModal = "settings";
+      this.renderModal();
+    });
+
     this.modalLayer.querySelector("#btnResume")?.addEventListener("click", () => { this.activeModal = null; this.renderModal(); });
-    this.modalLayer.querySelector("#btnQuality")?.addEventListener("click", () => {
-      const next = this.gc.quality === "low" ? "medium" : this.gc.quality === "medium" ? "high" : "low";
-      this.gc.setQuality(next);
+    this.modalLayer.querySelector("#btnOpenSettings")?.addEventListener("click", () => {
+      this.activeModal = "settings";
+      this.renderModal();
+    });
+    this.modalLayer.querySelector("#btnOpenInfo")?.addEventListener("click", () => {
+      this.activeModal = "info";
       this.renderModal();
     });
     this.modalLayer.querySelector("#btnMuteAudio")?.addEventListener("click", () => {

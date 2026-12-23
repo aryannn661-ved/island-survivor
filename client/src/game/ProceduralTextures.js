@@ -593,41 +593,41 @@ export function createForestCanopyTexture(scene) {
   return tex;
 }
 
-// Painted golden-hour tropical sky dome tuned to the camera's visible horizon band (Photo 1, 3, 5!)
+// Vivid tropical sky dome with puffy sunlit clouds positioned right in the camera's horizon band
 export function createGoldenSkyTexture(scene) {
-  const w = 512, h = 256;
+  const w = 1024, h = 512;
   const tex = new DynamicTexture("goldenSkyTex", { width: w, height: h }, scene, false);
   const ctx = tex.getContext();
 
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0.0, "#1657a6");
-  grad.addColorStop(0.32, "#2f85d4");
-  grad.addColorStop(0.43, "#5aaae6");
-  grad.addColorStop(0.485, "#9fd1f2");
-  grad.addColorStop(0.51, "#d8eef8");
-  grad.addColorStop(0.56, "#a4c8d8");
-  grad.addColorStop(1.0, "#1e516b");
+  grad.addColorStop(0.0, "#0e4391");
+  grad.addColorStop(0.28, "#1e6ec4");
+  grad.addColorStop(0.41, "#4599e2");
+  grad.addColorStop(0.48, "#88c6f2");
+  grad.addColorStop(0.515, "#cae7fa");
+  grad.addColorStop(0.555, "#8dbad4");
+  grad.addColorStop(1.0, "#12425e");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft sunlit puffy cumulus clouds right inside the visible horizon band (y = 0.34..0.50)
+  // Soft sunlit puffy cumulus clouds right inside the visible horizon band (y = 0.34..0.51)
   const img = ctx.getImageData(0, 0, w, h);
-  for (let y = Math.floor(h * 0.32); y < Math.floor(h * 0.505); y++) {
+  for (let y = Math.floor(h * 0.32); y < Math.floor(h * 0.515); y++) {
     const ny = y / h;
-    const band = Math.sin(((ny - 0.32) / 0.185) * Math.PI);
+    const band = Math.sin(((ny - 0.32) / 0.195) * Math.PI);
     for (let x = 0; x < w; x++) {
       const ang = (x / w) * Math.PI * 2;
-      const cx = Math.cos(ang) * 3.1 + 4.2;
-      const cz = Math.sin(ang) * 3.1 + 4.2;
-      const c = fbm2(cx + ny * 1.8, cz + ny * 9.0, 3);
-      const cloud = Math.max(0, (c - 0.44) * 3.6) * band;
+      const cx = Math.cos(ang) * 3.4 + 4.2;
+      const cz = Math.sin(ang) * 3.4 + 4.2;
+      const c = fbm2(cx + ny * 1.9, cz + ny * 10.2, 3);
+      const cloud = Math.max(0, (c - 0.43) * 3.8) * band;
       if (cloud <= 0.01) continue;
-      const alpha = Math.min(0.95, cloud);
+      const alpha = Math.min(0.96, cloud);
       const idx = (y * w + x) * 4;
-      const shade = 0.92 + Math.min(0.08, (0.5 - ny) * 0.5);
+      const shade = 0.88 + Math.min(0.12, (0.51 - ny) * 0.65);
       img.data[idx] = Math.min(255, img.data[idx] * (1 - alpha) + 252 * shade * alpha);
-      img.data[idx + 1] = Math.min(255, img.data[idx + 1] * (1 - alpha) + 251 * shade * alpha);
-      img.data[idx + 2] = Math.min(255, img.data[idx + 2] * (1 - alpha) + 250 * shade * alpha);
+      img.data[idx + 1] = Math.min(255, img.data[idx + 1] * (1 - alpha) + 253 * shade * alpha);
+      img.data[idx + 2] = Math.min(255, img.data[idx + 2] * (1 - alpha) + 255 * shade * alpha);
     }
   }
   ctx.putImageData(img, 0, 0);

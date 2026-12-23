@@ -22,14 +22,12 @@ import { WildlifeRig } from "./WildlifeRig.js";
 import { ControlsManager } from "./ControlsManager.js";
 import { LocalSimulation } from "./LocalSimulation.js";
 import { SoundEngine } from "../audio/SoundEngine.js";
-
-function detectDefaultQuality() {
-  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const mem = navigator.deviceMemory || 4;
-  if (isMobile && mem <= 4) return "low";
-  if (isMobile) return "medium";
-  return "high";
-}
+import {
+  computeHardwareScalingLevel,
+  loadGraphicsSettings,
+  QUALITY_PRESETS,
+  saveGraphicsSettings,
+} from "./GraphicsSettings.js";
 
 export class GameController {
   constructor(canvas, net, callbacks = {}) {
@@ -38,7 +36,8 @@ export class GameController {
     this.cb = callbacks;
     this.sound = new SoundEngine();
 
-    this.quality = localStorage.getItem("island_survivor_quality") || detectDefaultQuality();
+    this.settings = loadGraphicsSettings();
+    this.quality = this.settings.preset;
     this.mode = "menu"; // menu | lobby | solo | multi
     this.localSim = null;
 
@@ -68,27 +67,35 @@ export class GameController {
     this.menuOrbitAngle = 0.35;
     this.lastLocalStatus = null;
 
+    // Performance & FPS monitoring
+    this.fps = 60;
+    this.frameMs = 16.6;
+    this._frameCount = 0;
+    this._fpsSampleAt = performance.now();
+    this._lastFrameRenderAt = 0;
+    this._adaptiveFactor = 1.0;
+
     this._initEngine();
   }
 
   _initEngine() {
-    this.engine = new Engine(this.canvas, this.quality !== "low", {
+    this.engine = new Engine(this.canvas, this.settings.antialias, {
       preserveDrawingBuffer: true,
       stencil: false,
       powerPreference: "high-performance",
       adaptToDeviceRatio: true,
     });
-    const dprCap = this.quality === "low" ? 1.0 : /Android|iPhone|iPad/i.test(navigator.userAgent) ? 1.5 : 2.0;
-    this.engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, dprCap));
+    this._applyResolution();
 
     this.scene = new Scene(this.engine);
     this.camera = new FreeCamera("mainCam", new Vector3(38, 22, -48), this.scene);
     this.camera.minZ = 0.2;
-    this.camera.maxZ = 450;
+    this.camera.maxZ = 480;
     this.camera.setTarget(new Vector3(0, 2.5, 0));
 
-    this.world = new WorldBuilder(this.scene, this.quality);
+    this.world = new WorldBuilder(this.scene, this.quality === "ultra" ? "high" : this.quality);
     this.world.buildBaseWorld();
+    this.world.applyGraphicsSettings(this.settings, this.camera);
     this._populateMenuPreview();
 
     this.controls = new ControlsManager(this.canvas, {
@@ -107,15 +114,90 @@ export class GameController {
       },
       onHotbar: (idx) => this.selectHotbarSlot(idx),
     });
+    this.controls.setSensitivity(this.settings.sensitivity);
 
-    window.addEventListener("resize", () => this.engine.resize());
+    window.addEventListener("resize", () => {
+      this._applyResolution();
+      this.engine.resize();
+    });
 
     this.engine.runRenderLoop(() => {
+      const now = performance.now();
+      const cap = this.settings.fpsCap || 0;
+      if (cap > 0) {
+        const minGap = 1000 / cap;
+        if (now - this._lastFrameRenderAt < minGap - 1.5) return;
+      }
+      this._lastFrameRenderAt = now;
+
       const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
       this.timeSec += dt;
       this._update(dt);
       this.scene.render();
+
+      // Track rolling FPS & frame time cleanly
+      this._frameCount++;
+      const elapsed = now - this._fpsSampleAt;
+      if (elapsed >= 500) {
+        this.fps = Math.max(1, Math.round((this._frameCount * 1000) / elapsed));
+        this.frameMs = Number((elapsed / this._frameCount).toFixed(1));
+        this._frameCount = 0;
+        this._fpsSampleAt = now;
+
+        // Optional adaptive resolution for thermal/battery smoothing
+        if (this.settings.adaptiveRes) {
+          if (this.fps < 28 && this._adaptiveFactor < 1.35) {
+            this._adaptiveFactor = Math.min(1.35, Number((this._adaptiveFactor + 0.08).toFixed(2)));
+            this._applyResolution();
+          } else if (this.fps > 52 && this._adaptiveFactor > 1.0) {
+            this._adaptiveFactor = Math.max(1.0, Number((this._adaptiveFactor - 0.06).toFixed(2)));
+            this._applyResolution();
+          }
+        }
+        this.cb.onPerfUpdate?.(this.getPerfStats());
+      }
     });
+  }
+
+  _applyResolution() {
+    if (!this.engine) return;
+    const baseLevel = computeHardwareScalingLevel(this.settings);
+    const level = this.settings.adaptiveRes
+      ? Math.min(1.5, baseLevel * this._adaptiveFactor)
+      : baseLevel;
+    this.engine.setHardwareScalingLevel(level);
+  }
+
+  getPerfStats() {
+    return {
+      fps: this.fps,
+      frameMs: this.frameMs,
+      width: this.engine?.getRenderWidth() || this.canvas.width || 0,
+      height: this.engine?.getRenderHeight() || this.canvas.height || 0,
+      preset: this.settings.preset,
+      resolution: this.settings.resolution,
+      ping: this.net?.ping || 0,
+      mode: this.mode,
+    };
+  }
+
+  getGraphicsInfo() {
+    let gpu = "WebGL";
+    try {
+      const gl = this.engine?._gl;
+      if (gl) {
+        const ext = gl.getExtension("WEBGL_debug_renderer_info");
+        gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      }
+    } catch {}
+    const perf = this.getPerfStats();
+    return {
+      ...perf,
+      gpu: String(gpu || "WebGL").slice(0, 64),
+      webgl: this.engine?.webGLVersion === 2 ? "WebGL 2.0" : "WebGL 1.0",
+      dpr: Number((window.devicePixelRatio || 1).toFixed(2)),
+      activeMeshes: this.scene?.getActiveMeshes()?.length || 0,
+    };
   }
 
   _populateMenuPreview() {
@@ -127,13 +209,27 @@ export class GameController {
     preview.state.wildlife.forEach((w) => this._syncWildlifeMesh(w));
   }
 
+  applyGraphicsPreset(preset) {
+    const p = QUALITY_PRESETS[preset];
+    if (!p) return;
+    this.updateGraphicsSettings({ ...p });
+    this.cb.onToast?.("ok", `Graphics preset: ${p.label}`);
+  }
+
+  updateGraphicsSettings(patch) {
+    this.settings = { ...this.settings, ...patch };
+    this.quality = this.settings.preset;
+    this._adaptiveFactor = 1.0;
+    saveGraphicsSettings(this.settings);
+    this._applyResolution();
+    this.world?.applyGraphicsSettings(this.settings, this.camera);
+    this.controls?.setSensitivity(this.settings.sensitivity);
+    this.cb.onSettingsChanged?.(this.settings);
+    this.cb.onPerfUpdate?.(this.getPerfStats());
+  }
+
   setQuality(q) {
-    if (!["low", "medium", "high"].includes(q)) return;
-    this.quality = q;
-    localStorage.setItem("island_survivor_quality", q);
-    const dprCap = q === "low" ? 1.0 : q === "medium" ? 1.5 : 2.0;
-    this.engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, dprCap));
-    this.cb.onToast?.("info", `Graphics quality set to ${q.toUpperCase()}. Reload to refresh shadows.`);
+    this.applyGraphicsPreset(q);
   }
 
   startSinglePlayer(profile) {

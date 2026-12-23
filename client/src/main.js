@@ -82,6 +82,12 @@ try {
     onHudUpdate(snap) {
       ui?.updateHud(snap);
     },
+    onPerfUpdate(perf) {
+      ui?.updateFpsBadge(perf);
+    },
+    onSettingsChanged(settings) {
+      ui?.onSettingsChanged(settings);
+    },
     onBuildModeChanged() {
       ui?._renderBuildToolbar();
     },
