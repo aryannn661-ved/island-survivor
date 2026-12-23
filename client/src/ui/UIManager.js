@@ -47,6 +47,10 @@ export class UIManager {
     this.connectionOverlay = null; // null | { title, desc, retry }
     this.lastRoomCode = "";
     this.lastChatSig = "";
+    this.lastHotbarSig = "";
+    this.lastMissionSig = "";
+    this.lastModalDataSig = "";
+    this.selectedShareTarget = "";
     this.hudSnap = null;
     this.pollTimer = null;
 
@@ -91,6 +95,10 @@ export class UIManager {
   setMode(mode) {
     this.mode = mode;
     this.activeModal = null;
+    this.lastChatSig = "";
+    this.lastHotbarSig = "";
+    this.lastMissionSig = "";
+    this.lastModalDataSig = "";
     this.chatOpen = mode === "multi" && !this.gc.controls.isTouchDevice;
     if (mode === "lobby") {
       this.refreshServerInfo();
@@ -121,7 +129,9 @@ export class UIManager {
       </div>
     `;
     this.connLayer.querySelector("#connRetryBtn")?.addEventListener("click", data.onRetry);
-    this.connLayer.querySelector("#connBackBtn")?.addEventListener("click", () => {
+    this.connLayer.querySelector("#connBackBtn")?.addEventListener("click", async () => {
+      this.net.cancelReconnect();
+      await this.net.leave();
       this.setConnectionOverlay(null);
       this.gc.enterMultiplayerLobby();
     });
@@ -130,16 +140,19 @@ export class UIManager {
   togglePanel(panel) {
     if (this.activeModal === panel) this.activeModal = null;
     else this.activeModal = panel;
+    this.lastModalDataSig = "";
     this.renderModal();
   }
 
   openStorage(id) {
     this.activeStorageId = id;
     this.activeModal = "storage";
+    this.lastModalDataSig = "";
     this.renderModal();
   }
 
   focusChat() {
+    if (this.mode !== "multi") return;
     this.chatOpen = true;
     this._renderChatBox();
     const input = this.content.querySelector("#chatInput");
@@ -532,8 +545,12 @@ export class UIManager {
     this.content.querySelector("#btnRefreshRooms")?.addEventListener("click", () => this.refreshServerInfo());
     this.content.querySelector("#btnSaveServer")?.addEventListener("click", () => {
       const url = this.content.querySelector("#serverUrlInput")?.value?.trim() || "";
-      this.net.setServerUrl(url);
-      this.toast("ok", url ? `Server set to ${url}` : "Using default local server");
+      const res = this.net.setServerUrl(url);
+      if (!res.ok) {
+        this.toast("warn", res.error || "Invalid server URL.");
+        return;
+      }
+      this.toast("ok", res.url ? `Server set to ${res.url}` : "Using default local server");
       this.refreshServerInfo();
     });
 
@@ -668,6 +685,8 @@ export class UIManager {
       this._renderChatBox();
     });
     this.content.querySelector("#btnHudPause")?.addEventListener("click", () => this.togglePanel("pause"));
+    this.content.querySelector("#minimapCanvas")?.setAttribute("title", "Open Island Map (M)");
+    this.content.querySelector("#minimapCanvas")?.addEventListener("click", () => this.togglePanel("map"));
     this.content.querySelector("#interactPrompt")?.addEventListener("click", () => this.gc.triggerInteract());
 
     if (isTouch) this._bindMobileControls();
@@ -790,6 +809,7 @@ export class UIManager {
   _renderChatBox() {
     const anchor = this.content.querySelector("#chatAnchor");
     if (!anchor) return;
+    this.lastChatSig = "";
     if (this.mode !== "multi" || !this.chatOpen) {
       anchor.innerHTML = "";
       return;
@@ -916,44 +936,52 @@ export class UIManager {
       }
     }
 
-    // Hotbar
+    // Hotbar (patch only when quantities/equipped change so clicks/taps never miss mid-press!)
     const hb = this.content.querySelector("#hotbarRow");
     if (hb) {
-      hb.innerHTML = snap.hotbar
-        .map((id, i) => {
-          const qty = snap.inventory[id] || 0;
-          const active = snap.equipped === id;
-          return `
-          <button class="hotbar-slot ${active ? "active" : ""}" data-hb="${i}">
-            <span class="slot-key">${i + 1}</span>
-            <span>${escapeHtml((ITEMS[id]?.name || id).split(" ").pop())}</span>
-            ${qty > 0 ? `<span class="slot-qty">${qty}</span>` : ""}
-          </button>`;
-        })
-        .join("");
-      hb.querySelectorAll("[data-hb]").forEach((b) => {
-        b.addEventListener("click", () => this.gc.selectHotbarSlot(Number(b.dataset.hb)));
-      });
+      const hbSig = `${snap.equipped}|${snap.hotbar.map((id) => `${id}:${snap.inventory[id] || 0}`).join(",")}`;
+      if (hbSig !== this.lastHotbarSig) {
+        this.lastHotbarSig = hbSig;
+        hb.innerHTML = snap.hotbar
+          .map((id, i) => {
+            const qty = snap.inventory[id] || 0;
+            const active = snap.equipped === id;
+            return `
+            <button class="hotbar-slot ${active ? "active" : ""}" data-hb="${i}">
+              <span class="slot-key">${i + 1}</span>
+              <span>${escapeHtml((ITEMS[id]?.name || id).split(" ").pop())}</span>
+              ${qty > 0 ? `<span class="slot-qty">${qty}</span>` : ""}
+            </button>`;
+          })
+          .join("");
+        hb.querySelectorAll("[data-hb]").forEach((b) => {
+          b.addEventListener("click", () => this.gc.selectHotbarSlot(Number(b.dataset.hb)));
+        });
+      }
     }
 
-    // Team missions
+    // Team missions (patch only when progress/completion changes)
     const mb = this.content.querySelector("#missionBox");
     if (mb) {
-      mb.innerHTML = `
-        <div style="font-weight:800;font-size:0.7rem;letter-spacing:0.08em;color:#f3d291;text-transform:uppercase;margin-bottom:4px;">
-          ${snap.mode === "multi" ? "Team Objectives" : "Island Missions"}
-        </div>
-        ${snap.missions
-          .slice(0, 5)
-          .map(
-            (m) => `
-          <div class="mission-item ${m.completed ? "done" : ""}">
-            <span>${escapeHtml(m.title)}</span>
-            <span>${m.progress}/${m.target}</span>
-          </div>`
-          )
-          .join("")}
-      `;
+      const mSig = `${snap.mode}|${snap.missions.slice(0, 5).map((m) => `${m.id}:${m.progress}/${m.target}:${m.completed ? 1 : 0}`).join(",")}`;
+      if (mSig !== this.lastMissionSig) {
+        this.lastMissionSig = mSig;
+        mb.innerHTML = `
+          <div style="font-weight:800;font-size:0.7rem;letter-spacing:0.08em;color:#f3d291;text-transform:uppercase;margin-bottom:4px;">
+            ${snap.mode === "multi" ? "Team Objectives" : "Island Missions"}
+          </div>
+          ${snap.missions
+            .slice(0, 5)
+            .map(
+              (m) => `
+            <div class="mission-item ${m.completed ? "done" : ""}">
+              <span>${escapeHtml(m.title)}</span>
+              <span>${m.progress}/${m.target}</span>
+            </div>`
+            )
+            .join("")}
+        `;
+      }
     }
 
     // Chat log update
@@ -962,32 +990,52 @@ export class UIManager {
     }
 
     this._drawMinimap(snap);
+
+    // Keep open modals live without brittle fixed timeouts
+    if (this.activeModal === "map") {
+      this._drawIslandMap(this.modalLayer.querySelector("#fullMapCanvas"), snap);
+    } else if (["craft", "build", "bag", "storage"].includes(this.activeModal)) {
+      const st = this.activeModal === "storage"
+        ? this.gc.getActiveState()?.structures?.get(this.activeStorageId)
+        : null;
+      const othersSig = this.activeModal === "bag"
+        ? (snap.players || []).map((p) => `${p.sessionId}:${p.name}`).join(",")
+        : "";
+      const sig = `${this.activeModal}|${JSON.stringify(snap.inventory || {})}|${st?.storageJson || ""}|${othersSig}`;
+      if (sig !== this.lastModalDataSig) {
+        this.lastModalDataSig = sig;
+        this.renderModal();
+      }
+    }
   }
 
-  _drawMinimap(snap) {
-    const canvas = this.content.querySelector("#minimapCanvas");
-    if (!canvas) return;
+  _drawIslandMap(canvas, snap) {
+    if (!canvas || !snap) return;
     const ctx = canvas.getContext("2d");
     const w = canvas.width;
     const half = w / 2;
     ctx.clearRect(0, 0, w, w);
 
-    const scale = 0.56;
+    const scale = w / 240;
     const toX = (wx) => half + wx * scale;
     const toY = (wz) => half + wz * scale;
 
-    // Main island blob
-    ctx.fillStyle = "rgba(218, 198, 145, 0.72)";
+    // Deep ocean backdrop
+    ctx.fillStyle = "rgba(10, 48, 68, 0.92)";
+    ctx.fillRect(0, 0, w, w);
+
+    // Main island
+    ctx.fillStyle = "rgba(218, 198, 145, 0.78)";
     ctx.beginPath();
     ctx.arc(toX(0), toY(0), 54 * scale, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "rgba(74, 134, 62, 0.85)";
+    ctx.fillStyle = "rgba(74, 134, 62, 0.88)";
     ctx.beginPath();
     ctx.arc(toX(0), toY(0), 40 * scale, 0, Math.PI * 2);
     ctx.fill();
 
     // Spit island
-    ctx.fillStyle = "rgba(218, 198, 145, 0.72)";
+    ctx.fillStyle = "rgba(218, 198, 145, 0.78)";
     ctx.beginPath();
     ctx.arc(toX(34), toY(28), 20 * scale, 0, Math.PI * 2);
     ctx.fill();
@@ -997,24 +1045,43 @@ export class UIManager {
     ctx.arc(toX(LIGHTHOUSE_ISLAND.x), toY(LIGHTHOUSE_ISLAND.z), 16 * scale, 0, Math.PI * 2);
     ctx.fill();
 
-    // Landmarks: Cave (cyan), Dock (amber), Lighthouse (white star)
-    ctx.fillStyle = "#5ee7ff";
-    ctx.fillRect(toX(CAVE_CENTER.x) - 2, toY(CAVE_CENTER.z) - 2, 5, 5);
-    ctx.fillStyle = "#ffca62";
-    ctx.fillRect(toX(DOCK_POS.x) - 2, toY(DOCK_POS.z) - 2, 5, 5);
-    ctx.fillStyle = "#fff5ce";
-    ctx.beginPath();
-    ctx.arc(toX(LIGHTHOUSE_ISLAND.x), toY(LIGHTHOUSE_ISLAND.z), 3.2, 0, Math.PI * 2);
-    ctx.fill();
+    // Landmarks
+    const showLabels = w >= 200;
+    const drawMark = (wx, wz, color, label, r = 4, labelBelow = false) => {
+      const px = toX(wx);
+      const py = toY(wz);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+      if (showLabels) {
+        ctx.font = "bold 11px Plus Jakarta Sans, sans-serif";
+        ctx.fillStyle = "#f7f3e8";
+        ctx.textAlign = "center";
+        ctx.fillText(label, px, labelBelow ? py + r + 12 : py - r - 4);
+      }
+    };
+
+    drawMark(CAVE_CENTER.x, CAVE_CENTER.z, "#5ee7ff", "Cave", showLabels ? 5 : 3);
+    drawMark(DOCK_POS.x, DOCK_POS.z, "#ffca62", "Dock", showLabels ? 5 : 3, true);
+    drawMark(LIGHTHOUSE_ISLAND.x, LIGHTHOUSE_ISLAND.z, "#fff5ce", "Lighthouse", showLabels ? 5 : 3.2);
+    if (snap.boat) {
+      drawMark(snap.boat.x, snap.boat.z, snap.boat.repaired ? "#6df7d8" : "#f08c4b", "Boat", showLabels ? 4.5 : 2.5, false);
+    }
 
     // Players
     snap.players.forEach((p) => {
       if (!p.connected) return;
-      ctx.fillStyle = p.sessionId === snap.me?.sessionId ? "#ffffff" : p.status === "downed" ? "#ff5c52" : "#3cf0e4";
-      ctx.beginPath();
-      ctx.arc(toX(p.x), toY(p.z), p.sessionId === snap.me?.sessionId ? 4 : 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      const isMe = p.sessionId === snap.me?.sessionId;
+      const color = isMe ? "#ffffff" : p.status === "downed" ? "#ff5c52" : "#3cf0e4";
+      drawMark(p.x, p.z, color, isMe ? "You" : p.name, showLabels ? (isMe ? 5.5 : 4.5) : (isMe ? 4 : 3.2));
     });
+  }
+
+  _drawMinimap(snap) {
+    const canvas = this.content.querySelector("#minimapCanvas");
+    if (!canvas) return;
+    this._drawIslandMap(canvas, snap);
   }
 
   renderModal() {
@@ -1059,8 +1126,23 @@ export class UIManager {
       title = this.mode === "multi" ? "Inventory & Team Players" : "Inventory";
       const items = Object.entries(inv);
       const others = (this.hudSnap?.players || []).filter((p) => p.sessionId !== this.hudSnap?.me?.sessionId);
+      if (others.length > 0 && !others.some((p) => p.sessionId === this.selectedShareTarget)) {
+        this.selectedShareTarget = others[0].sessionId;
+      }
       body = `
-        <h3 style="margin:0 0 8px;font-size:0.9rem;color:#f3d291;">Backpack</h3>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+          <h3 style="margin:0;font-size:0.9rem;color:#f3d291;">Backpack</h3>
+          ${
+            others.length > 1
+              ? `<div style="display:flex;align-items:center;gap:6px;font-size:0.76rem;color:var(--sand-muted);">
+                   <span>Share with:</span>
+                   <select id="shareTargetSelect" style="width:auto;padding:4px 8px;font-size:0.76rem;">
+                     ${others.map((p) => `<option value="${escapeHtml(p.sessionId)}" ${p.sessionId === this.selectedShareTarget ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+                   </select>
+                 </div>`
+              : ""
+          }
+        </div>
         <div class="list-grid" style="margin-bottom:14px;">
           ${
             items.length === 0
@@ -1074,7 +1156,7 @@ export class UIManager {
                     <strong>${escapeHtml(spec?.name || id)} × ${qty}</strong>
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
                       ${usable ? `<button class="btn btn-amber btn-sm" data-use="${id}">Use</button>` : ""}
-                      ${others[0] ? `<button class="btn btn-lagoon btn-sm" data-share="${id}" data-target="${others[0].sessionId}">Share 1</button>` : ""}
+                      ${others.length > 0 ? `<button class="btn btn-lagoon btn-sm" data-share="${id}">Share 1</button>` : ""}
                     </div>
                   </div>`;
                   })
@@ -1108,7 +1190,8 @@ export class UIManager {
       const st = this.gc.getActiveState()?.structures?.get(this.activeStorageId);
       let box = {};
       try { box = JSON.parse(st?.storageJson || "{}"); } catch {}
-      body = `
+      body = st
+        ? `
         <div class="lobby-grid">
           <div class="sub-section">
             <h3>Box Contents</h3>
@@ -1117,6 +1200,16 @@ export class UIManager {
           <div class="sub-section">
             <h3>Your Bag</h3>
             ${Object.entries(inv).map(([id, q]) => `<div class="public-room-item"><span>${escapeHtml(ITEMS[id]?.name || id)} × ${q}</span><button class="btn btn-sm btn-amber" data-s-in="${id}">Store 1</button></div>`).join("") || "<small>Empty</small>"}
+          </div>
+        </div>`
+        : `<small style="color:var(--sand-muted);">This storage box is no longer available.</small>`;
+    } else if (this.activeModal === "map") {
+      title = "Island Map";
+      body = `
+        <div style="display:flex;flex-direction:column;align-items:center;gap:10px;">
+          <canvas id="fullMapCanvas" width="320" height="320" style="width:100%;max-width:360px;aspect-ratio:1/1;border-radius:14px;border:1px solid var(--glass-border);"></canvas>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center;font-size:0.75rem;color:var(--sand-muted);">
+            <span>⚪ You</span><span>🟦 Teammates</span><span>🔴 Downed</span><span>🟨 Dock</span><span>🔹 Cave</span><span>⬜ Lighthouse</span>
           </div>
         </div>
       `;
@@ -1146,13 +1239,20 @@ export class UIManager {
       </div>
     `;
 
+    if (this.activeModal === "map") {
+      this._drawIslandMap(this.modalLayer.querySelector("#fullMapCanvas"), this.hudSnap);
+    }
+
     this.modalLayer.querySelector("#modalClose")?.addEventListener("click", () => { this.activeModal = null; this.renderModal(); });
     this.modalLayer.querySelector("#modalBackdrop")?.addEventListener("click", (e) => {
       if (e.target.id === "modalBackdrop") { this.activeModal = null; this.renderModal(); }
     });
+    this.modalLayer.querySelector("#shareTargetSelect")?.addEventListener("change", (e) => {
+      this.selectedShareTarget = e.target.value;
+    });
     this.modalLayer.querySelectorAll("[data-craft]").forEach((b) => b.addEventListener("click", () => {
       this.gc.craftRecipe(b.dataset.craft);
-      setTimeout(() => this.renderModal(), 160);
+      if (this.mode === "solo") this.renderModal();
     }));
     this.modalLayer.querySelectorAll("[data-build]").forEach((b) => b.addEventListener("click", () => {
       this.gc.setBuildMode(b.dataset.build);
@@ -1162,11 +1262,11 @@ export class UIManager {
     }));
     this.modalLayer.querySelectorAll("[data-use]").forEach((b) => b.addEventListener("click", () => {
       this.gc.consumeItem(b.dataset.use);
-      setTimeout(() => this.renderModal(), 160);
+      if (this.mode === "solo") this.renderModal();
     }));
     this.modalLayer.querySelectorAll("[data-share]").forEach((b) => b.addEventListener("click", () => {
-      this.gc.shareItem(b.dataset.target, b.dataset.share, 1);
-      setTimeout(() => this.renderModal(), 160);
+      const targetId = this.modalLayer.querySelector("#shareTargetSelect")?.value || this.selectedShareTarget;
+      if (targetId) this.gc.shareItem(targetId, b.dataset.share, 1);
     }));
     this.modalLayer.querySelectorAll("[data-mute]").forEach((b) => b.addEventListener("click", () => {
       this.gc.toggleMutePlayer(b.dataset.mute);
@@ -1178,11 +1278,11 @@ export class UIManager {
     }));
     this.modalLayer.querySelectorAll("[data-s-in]").forEach((b) => b.addEventListener("click", () => {
       this.gc.storageTransfer(this.activeStorageId, b.dataset.sIn, "deposit", 1);
-      setTimeout(() => this.renderModal(), 160);
+      if (this.mode === "solo") this.renderModal();
     }));
     this.modalLayer.querySelectorAll("[data-s-out]").forEach((b) => b.addEventListener("click", () => {
       this.gc.storageTransfer(this.activeStorageId, b.dataset.sOut, "withdraw", 1);
-      setTimeout(() => this.renderModal(), 160);
+      if (this.mode === "solo") this.renderModal();
     }));
 
     this.modalLayer.querySelector("#btnResume")?.addEventListener("click", () => { this.activeModal = null; this.renderModal(); });

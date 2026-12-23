@@ -600,35 +600,34 @@ export function createGoldenSkyTexture(scene) {
   const ctx = tex.getContext();
 
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0.0, "#14498a");
-  grad.addColorStop(0.32, "#2f78c4");
-  grad.addColorStop(0.42, "#5fa4df");
-  grad.addColorStop(0.485, "#b7d8ee");
-  grad.addColorStop(0.515, "#f3e6ca");
-  grad.addColorStop(0.56, "#d9e4e8");
-  grad.addColorStop(1.0, "#245770");
+  grad.addColorStop(0.0, "#1657a6");
+  grad.addColorStop(0.32, "#2f85d4");
+  grad.addColorStop(0.43, "#5aaae6");
+  grad.addColorStop(0.485, "#9fd1f2");
+  grad.addColorStop(0.51, "#d8eef8");
+  grad.addColorStop(0.56, "#a4c8d8");
+  grad.addColorStop(1.0, "#1e516b");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft sunlit puffy cumulus clouds placed right in the visible horizon band (y = 0.28..0.49)
+  // Soft sunlit puffy cumulus clouds right inside the visible horizon band (y = 0.34..0.50)
   const img = ctx.getImageData(0, 0, w, h);
-  for (let y = Math.floor(h * 0.24); y < Math.floor(h * 0.50); y++) {
+  for (let y = Math.floor(h * 0.32); y < Math.floor(h * 0.505); y++) {
     const ny = y / h;
-    const band = Math.sin(((ny - 0.24) / 0.26) * Math.PI);
+    const band = Math.sin(((ny - 0.32) / 0.185) * Math.PI);
     for (let x = 0; x < w; x++) {
       const ang = (x / w) * Math.PI * 2;
-      const cx = Math.cos(ang) * 2.8 + 4.2;
-      const cz = Math.sin(ang) * 2.8 + 4.2;
-      const c = fbm2(cx + ny * 2.0, cz + ny * 7.5, 3);
-      const cloud = Math.max(0, (c - 0.45) * 3.2) * band;
+      const cx = Math.cos(ang) * 3.1 + 4.2;
+      const cz = Math.sin(ang) * 3.1 + 4.2;
+      const c = fbm2(cx + ny * 1.8, cz + ny * 9.0, 3);
+      const cloud = Math.max(0, (c - 0.44) * 3.6) * band;
       if (cloud <= 0.01) continue;
-      const alpha = Math.min(0.92, cloud);
+      const alpha = Math.min(0.95, cloud);
       const idx = (y * w + x) * 4;
-      const warm = Math.max(0, (ny - 0.41) / 0.09);
-      const shade = 0.9 + Math.min(0.1, (1 - ny * 2) * 0.15);
-      img.data[idx] = Math.min(255, img.data[idx] * (1 - alpha) + (252 * shade + warm * 6) * alpha);
-      img.data[idx + 1] = Math.min(255, img.data[idx + 1] * (1 - alpha) + (250 * shade - warm * 6) * alpha);
-      img.data[idx + 2] = Math.min(255, img.data[idx + 2] * (1 - alpha) + (248 * shade - warm * 22) * alpha);
+      const shade = 0.92 + Math.min(0.08, (0.5 - ny) * 0.5);
+      img.data[idx] = Math.min(255, img.data[idx] * (1 - alpha) + 252 * shade * alpha);
+      img.data[idx + 1] = Math.min(255, img.data[idx + 1] * (1 - alpha) + 251 * shade * alpha);
+      img.data[idx + 2] = Math.min(255, img.data[idx + 2] * (1 - alpha) + 250 * shade * alpha);
     }
   }
   ctx.putImageData(img, 0, 0);

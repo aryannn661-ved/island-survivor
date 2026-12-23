@@ -52,13 +52,27 @@ export class NetworkClient {
   }
 
   setServerUrl(url) {
-    if (!url) {
+    const raw = (url || "").trim();
+    if (!raw) {
       localStorage.removeItem("island_survivor_server_url");
-    } else {
-      localStorage.setItem("island_survivor_server_url", url.trim());
+      this.endpoints = resolveServerEndpoints();
+      this.client = new Client(this.endpoints.ws);
+      return { ok: true, url: "" };
     }
-    this.endpoints = resolveServerEndpoints();
-    this.client = new Client(this.endpoints.ws);
+    const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return { ok: false, error: "Server URL must start with http:// or https://" };
+      }
+      const clean = `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+      localStorage.setItem("island_survivor_server_url", clean);
+      this.endpoints = resolveServerEndpoints();
+      this.client = new Client(this.endpoints.ws);
+      return { ok: true, url: clean };
+    } catch {
+      return { ok: false, error: "Please enter a valid server URL." };
+    }
   }
 
   async _fetchJson(path, timeoutMs = 6000) {
@@ -148,7 +162,7 @@ export class NetworkClient {
     }
   }
 
-  async tryReconnect() {
+  async tryReconnect(silentFail = false) {
     let saved;
     try {
       saved = JSON.parse(sessionStorage.getItem(RECONNECT_STORAGE) || "null");
@@ -163,10 +177,18 @@ export class NetworkClient {
       this._attachRoom(room);
       return true;
     } catch {
-      sessionStorage.removeItem(RECONNECT_STORAGE);
-      this._setStatus("error", "Session expired. Please rejoin using the room code.");
+      if (!silentFail) {
+        sessionStorage.removeItem(RECONNECT_STORAGE);
+        this._setStatus("error", "Session expired. Please rejoin using the room code.");
+      }
       return false;
     }
+  }
+
+  cancelReconnect() {
+    this.manualLeave = true;
+    this.reconnecting = false;
+    this._stopPing();
   }
 
   _withTimeout(promise, ms, msg) {
@@ -235,9 +257,16 @@ export class NetworkClient {
     if (this.reconnecting) return;
     this.reconnecting = true;
     for (let attempt = 1; attempt <= 4; attempt++) {
-      if (this.manualLeave) break;
+      if (this.manualLeave) {
+        this.reconnecting = false;
+        return;
+      }
       await new Promise((r) => setTimeout(r, 1500 * attempt));
-      const ok = await this.tryReconnect();
+      if (this.manualLeave) {
+        this.reconnecting = false;
+        return;
+      }
+      const ok = await this.tryReconnect(attempt < 4);
       if (ok) {
         this.cb.onToast?.("ok", "Reconnected to island!");
         this.reconnecting = false;
@@ -245,7 +274,9 @@ export class NetworkClient {
       }
     }
     this.reconnecting = false;
-    this._setStatus("error", "Connection lost. Return to lobby to rejoin.");
+    if (!this.manualLeave) {
+      this._setStatus("error", "Connection lost. Return to lobby to rejoin.");
+    }
   }
 
   _startPing() {

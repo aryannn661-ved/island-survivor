@@ -253,9 +253,9 @@ export class WorldBuilder {
     this.materials.frond = frondMat;
 
     const leafMat = new StandardMaterial("leafMat", s);
-    leafMat.diffuseColor = new Color3(0.24, 0.51, 0.21);
+    leafMat.diffuseColor = new Color3(0.18, 0.34, 0.14);
     leafMat.backFaceCulling = false;
-    leafMat.specularColor = new Color3(0.08, 0.12, 0.06);
+    leafMat.specularColor = new Color3(0.03, 0.04, 0.02);
     this.materials.leaf = leafMat;
 
     const bananaMat = new StandardMaterial("bananaMat", s);
@@ -554,18 +554,18 @@ export class WorldBuilder {
     dock.position.set(DOCK_POS.x, 0, DOCK_POS.z);
     dock.rotation.y = -0.3;
 
-    // Walkway planks from beach into cove water
-    for (let i = 0; i < 12; i++) {
-      const plank = MeshBuilder.CreateBox(`dockPlank_${i}`, { width: 3.4, height: 0.14, depth: 0.78 }, this.scene);
-      plank.position.set(0, baseY, 4.5 - i * 0.9);
+    // Walkway planks reaching solidly from golden beach sand out into deep cove water
+    for (let i = 0; i < 18; i++) {
+      const plank = MeshBuilder.CreateBox(`dockPlank_${i}`, { width: 3.4, height: 0.14, depth: 0.8 }, this.scene);
+      plank.position.set(0, baseY, 9.6 - i * 0.9);
       plank.material = this.materials.timber;
       plank.receiveShadows = true;
       plank.parent = dock;
     }
 
-    // Pilings anchored down into seabed
-    for (let i = 0; i < 4; i++) {
-      const pz = 3.2 - i * 3.0;
+    // Pilings anchored down into seabed & beach sand
+    for (let i = 0; i < 6; i++) {
+      const pz = 9.0 - i * 2.9;
       [-1.55, 1.55].forEach((px, side) => {
         const post = MeshBuilder.CreateCylinder(`dockPost_${i}_${side}`, { diameter: 0.28, height: 3.8 }, this.scene);
         post.position.set(px, baseY - 0.9, pz);
@@ -723,6 +723,22 @@ export class WorldBuilder {
     lamp.position.y = 13.2;
     lamp.material = this.materials.flameInner;
     lamp.parent = root;
+
+    // Grounded coastal rock boulders ringing Lighthouse Island so it meets the sea naturally
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + 0.35;
+      const dist = 12.5 + (i % 2) * 2.2;
+      const rx = lx + Math.cos(ang) * dist;
+      const rz = lz + Math.sin(ang) * dist;
+      const ry = getTerrainHeight(rx, rz);
+      const rk = MeshBuilder.CreatePolyhedron(`lhShoreRock_${i}`, { type: 2, size: 1.8 + (i % 3) * 0.7 }, this.scene);
+      rk.scaling.set(1.35, 0.72, 1.1);
+      rk.position.set(rx, Math.max(-0.4, ry) + 0.35, rz);
+      rk.rotation.y = ang * 1.4;
+      rk.material = i % 2 === 0 ? this.materials.cliff : this.materials.rock;
+      rk.isPickable = false;
+      rk.freezeWorldMatrix();
+    }
 
     // Rotating translucent golden beam
     const beam = MeshBuilder.CreateCylinder("lhBeam", { diameterBottom: 0.8, diameterTop: 9.0, height: 36, tessellation: 12 }, this.scene);
@@ -1077,6 +1093,12 @@ export class WorldBuilder {
   removeStructure(id) {
     const entry = this.structureMeshes.get(id);
     if (entry) {
+      if (entry.flameRecord) {
+        this.flames = this.flames.filter((f) => f !== entry.flameRecord);
+      }
+      if (entry.lightRecord) {
+        this.campLights = this.campLights.filter((cl) => cl !== entry.lightRecord);
+      }
       if (entry.particles) entry.particles.dispose();
       if (entry.smoke) entry.smoke.dispose();
       if (entry.light) entry.light.dispose();
@@ -1246,7 +1268,8 @@ export class WorldBuilder {
     f3.parent = fireGroup;
     f3.isPickable = false;
 
-    this.flames.push({ outer: f1, inner: f2, extra: f3, phase: Math.random() * 6.28 });
+    const flameRecord = { outer: f1, inner: f2, extra: f3, phase: Math.random() * 6.28 };
+    this.flames.push(flameRecord);
 
     // Warm flickering dynamic PointLight
     const light = new PointLight(`flLight_${st.id}`, new Vector3(st.x + offset.x, st.y + offset.y + 0.9, st.z + offset.z), this.scene);
@@ -1254,7 +1277,8 @@ export class WorldBuilder {
     light.specular = new Color3(1.0, 0.68, 0.3);
     light.intensity = baseIntensity;
     light.range = range;
-    this.campLights.push({ light, base: baseIntensity });
+    const lightRecord = { light, base: baseIntensity };
+    this.campLights.push(lightRecord);
 
     // Fine bright rising ember sparks (Photo 2!)
     const ps = new ParticleSystem(`sparks_${st.id}`, 60, this.scene);
@@ -1265,8 +1289,8 @@ export class WorldBuilder {
     ps.color1 = new Color4(1.0, 0.85, 0.42, 1.0);
     ps.color2 = new Color4(1.0, 0.45, 0.1, 0.85);
     ps.colorDead = new Color4(0.3, 0.1, 0.0, 0.0);
-    ps.minSize = 0.04;
-    ps.maxSize = 0.12;
+    ps.minSize = 0.035;
+    ps.maxSize = 0.09;
     ps.minLifeTime = 0.7;
     ps.maxLifeTime = 1.9;
     ps.emitRate = st.lit ? 22 : 0;
@@ -1297,7 +1321,9 @@ export class WorldBuilder {
     }
 
     entry.fireGroup = fireGroup;
+    entry.flameRecord = flameRecord;
     entry.light = light;
+    entry.lightRecord = lightRecord;
     entry.particles = ps;
     entry.smoke = smoke;
   }
@@ -1317,8 +1343,11 @@ export class WorldBuilder {
       this.boatRoot.rotation.y = boatState.rot;
       this.boatRoot.rotation.z = Math.sin(timeSec * 1.4) * 0.03;
       if (this.boatSail) {
-        this.boatSail.scaling.z = 1.0 + Math.sin(timeSec * 2.2) * 0.08;
-        this.boatSail.isVisible = boatState.repaired;
+        const repairFrac = boatState.repaired ? 1.0 : Math.max(0.22, (boatState.repairProgress || 0) / 100);
+        this.boatSail.isVisible = true;
+        this.boatSail.scaling.y = 0.28 + repairFrac * 0.72;
+        this.boatSail.scaling.z = 1.0 + Math.sin(timeSec * 2.2) * (boatState.repaired ? 0.08 : 0.03);
+        this.boatSail.position.y = boatState.repaired ? 3.8 : 4.2 + (1 - repairFrac) * 0.75;
       }
     }
 
@@ -1334,8 +1363,8 @@ export class WorldBuilder {
       cl.light.intensity = cl.base * (0.9 + Math.sin(timeSec * 11 + cl.base) * 0.12);
     }
 
-    // Day/night golden-hour solar arc
-    const angle = (dayTime - 0.25) * Math.PI * 2;
+    // Day/night solar arc aligned with HUD clock (0.0=06:00 sunrise, 0.25=12:00 noon, 0.50=18:00 sunset, 0.75=00:00)
+    const angle = dayTime * Math.PI * 2;
     const sunElev = Math.sin(angle); // >0 day, <0 night
     const daylight = Math.max(0, Math.min(1, (sunElev + 0.15) / 0.55));
     const twilight = Math.max(0, 1 - Math.abs(sunElev) / 0.34);
@@ -1364,8 +1393,8 @@ export class WorldBuilder {
       this.sunLight.diffuse.set(0.32, 0.46, 0.72);
     }
 
-    // Crisp sunlit golden-hour atmospheric haze (Photo 1 & 6!)
-    const dayFogR = 0.82, dayFogG = 0.87, dayFogB = 0.89;
+    // Crisp sunlit tropical sky-blue horizon haze (matches sky dome!)
+    const dayFogR = 0.72, dayFogG = 0.85, dayFogB = 0.94;
     const nightFogR = 0.04, nightFogG = 0.07, nightFogB = 0.14;
     const r = Math.min(1, nightFogR + (dayFogR - nightFogR) * daylight * stormDim + twilight * 0.12);
     const g = Math.min(1, nightFogG + (dayFogG - nightFogG) * daylight * stormDim + twilight * 0.04);

@@ -8,7 +8,11 @@ export class SoundEngine {
   }
 
   unlock() {
-    if (this.started || this.muted) return;
+    if (this.muted) return;
+    if (this.ctx && this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
+    if (this.started) return;
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;

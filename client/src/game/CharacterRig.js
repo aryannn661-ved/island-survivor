@@ -206,6 +206,10 @@ export class CharacterRig {
 
   _rebuildTool(equipped) {
     this.toolRoot.getChildMeshes().forEach((m) => m.dispose());
+    if (this.toolMaterials) {
+      this.toolMaterials.forEach((mat) => mat.dispose());
+    }
+    this.toolMaterials = [];
     const s = this.scene;
     if (!equipped || equipped === "hand") return;
 
@@ -213,6 +217,7 @@ export class CharacterRig {
     woodMat.diffuseColor = new Color3(0.48, 0.31, 0.18);
     const metalMat = new StandardMaterial(`tm_${this.id}`, s);
     metalMat.diffuseColor = equipped === "pickaxe" ? new Color3(0.55, 0.62, 0.72) : new Color3(0.42, 0.44, 0.46);
+    this.toolMaterials.push(woodMat, metalMat);
 
     if (equipped === "axe" || equipped === "pickaxe") {
       const handle = MeshBuilder.CreateCylinder(`th_${this.id}`, { diameter: 0.06, height: 0.9 }, s);
@@ -252,6 +257,7 @@ export class CharacterRig {
       const em = new StandardMaterial(`tembm_${this.id}`, s);
       em.disableLighting = true;
       em.emissiveColor = new Color3(1.0, 0.62, 0.16);
+      this.toolMaterials.push(em);
       ember.material = em;
       ember.parent = this.toolRoot;
     }
@@ -401,6 +407,14 @@ export class CharacterRig {
   }
 
   dispose() {
-    this.root.dispose();
+    if (this.toolMaterials) {
+      this.toolMaterials.forEach((mat) => mat.dispose());
+      this.toolMaterials = [];
+    }
+    if (this.labelTex) {
+      this.labelTex.dispose();
+      this.labelTex = null;
+    }
+    this.root.dispose(false, true);
   }
 }

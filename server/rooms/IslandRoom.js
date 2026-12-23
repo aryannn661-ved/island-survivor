@@ -182,8 +182,16 @@ export class IslandRoom extends Room {
 
   _restoreFromSnapshot(snap) {
     this._initFreshWorld();
-    this.state.roomName = sanitizeNickname(snap.roomName || this.state.roomName, "Island Camp");
-    this.state.dayTime = Number(snap.dayTime) || 0.28;
+    this.state.roomName = sanitizeRoomName(snap.roomName || this.state.roomName, "Island Camp");
+    if (typeof snap.isPrivate === "boolean") this.state.isPrivate = snap.isPrivate;
+    if (Number.isFinite(Number(snap.maxPlayers))) {
+      this.maxClients = clamp(Number(snap.maxPlayers), 2, MAX_PLAYERS);
+      this.state.maxPlayers = this.maxClients;
+    }
+    if (typeof snap.roomPassword === "string") {
+      this.roomPassword = snap.roomPassword.slice(0, 24);
+    }
+    this.state.dayTime = Number.isFinite(Number(snap.dayTime)) ? Number(snap.dayTime) : 0.28;
     this.state.dayCount = Number(snap.dayCount) || 1;
     this.state.weather = WEATHER_TYPES.includes(snap.weather) ? snap.weather : "clear";
     this.state.phase = snap.phase === "playing" ? "playing" : "lobby";
@@ -283,6 +291,9 @@ export class IslandRoom extends Room {
     return {
       roomCode: this.state.roomCode,
       roomName: this.state.roomName,
+      isPrivate: this.state.isPrivate,
+      maxPlayers: this.maxClients,
+      roomPassword: this.roomPassword,
       phase: this.state.phase,
       dayTime: this.state.dayTime,
       dayCount: this.state.dayCount,
@@ -887,18 +898,32 @@ export class IslandRoom extends Room {
 
       if (msg?.dir === "deposit") {
         const have = Number(inv[itemId]) || 0;
-        const move = Math.min(have, qty);
-        if (move <= 0) return;
+        const curBox = Number(box[itemId]) || 0;
+        const free = Math.max(0, spec.maxStack - curBox);
+        const move = Math.min(have, qty, free);
+        if (move <= 0) {
+          if (have > 0 && free <= 0) {
+            client.send("toast", { kind: "warn", text: `Storage box is full of ${spec.name}.` });
+          }
+          return;
+        }
         inv[itemId] = have - move;
         if (inv[itemId] === 0) delete inv[itemId];
-        box[itemId] = clamp((Number(box[itemId]) || 0) + move, 0, spec.maxStack);
+        box[itemId] = curBox + move;
       } else if (msg?.dir === "withdraw") {
         const have = Number(box[itemId]) || 0;
-        const move = Math.min(have, qty);
-        if (move <= 0) return;
+        const curInv = Number(inv[itemId]) || 0;
+        const free = Math.max(0, spec.maxStack - curInv);
+        const move = Math.min(have, qty, free);
+        if (move <= 0) {
+          if (have > 0 && free <= 0) {
+            client.send("toast", { kind: "warn", text: `Inventory full for ${spec.name}.` });
+          }
+          return;
+        }
         box[itemId] = have - move;
         if (box[itemId] === 0) delete box[itemId];
-        inv[itemId] = clamp((Number(inv[itemId]) || 0) + move, 0, spec.maxStack);
+        inv[itemId] = curInv + move;
       }
 
       st.storageJson = JSON.stringify(box);
@@ -912,12 +937,21 @@ export class IslandRoom extends Room {
       if (!p || !target || p.sessionId === target.sessionId) return;
       if (!this.rateLimiter.allow(client.sessionId, "share", 8, 2000)) return;
       const itemId = msg?.itemId;
-      if (!ITEMS[itemId]) return;
+      const spec = ITEMS[itemId];
+      if (!spec) return;
       const qty = clamp(Math.floor(Number(msg?.qty) || 1), 1, 10);
-      if (!this._hasCost(client.sessionId, { [itemId]: qty })) return;
-      this._consumeCost(client.sessionId, { [itemId]: qty });
-      this._addItem(target.sessionId, itemId, qty);
-      this._pushSystemChat(`${p.name} shared ${qty}x ${ITEMS[itemId].name} with ${target.name}.`);
+      const targetInv = this.playerInventories.get(target.sessionId) || {};
+      const free = Math.max(0, spec.maxStack - (Number(targetInv[itemId]) || 0));
+      const move = Math.min(qty, free);
+      if (move <= 0) {
+        client.send("toast", { kind: "warn", text: `${target.name} cannot hold more ${spec.name}.` });
+        return;
+      }
+      if (!this._hasCost(client.sessionId, { [itemId]: move })) return;
+      this._consumeCost(client.sessionId, { [itemId]: move });
+      this._addItem(target.sessionId, itemId, move);
+      this._pushSystemChat(`${p.name} shared ${move}x ${spec.name} with ${target.name}.`);
+      client.send("toast", { kind: "ok", text: `Shared ${move}x ${spec.name} with ${target.name}.` });
     });
 
     // Consume food, water, or bandage
@@ -1034,7 +1068,10 @@ export class IslandRoom extends Room {
       target.reviveProgress = clamp(target.reviveProgress + 34, 0, 100);
       if (target.reviveProgress >= 100) {
         target.status = "alive";
+        target.action = "idle";
         target.health = 55;
+        target.hunger = Math.max(target.hunger, 25);
+        target.thirst = Math.max(target.thirst, 25);
         target.reviveProgress = 0;
         target.downedAt = 0;
         this._pushSystemChat(`${p.name} revived ${target.name}!`);
@@ -1165,7 +1202,8 @@ export class IslandRoom extends Room {
     });
 
     // 6. Player survival stats drain (gentle so gameplay stays fun!), warmth near campfires, downed bleedout
-    const isNight = this.state.dayTime > 0.72 || this.state.dayTime < 0.2;
+    // Matches client HUD clock: 0.0=06:00 sunrise, 0.25=12:00 noon, 0.50=18:00 sunset, 0.75=00:00 midnight
+    const isNight = this.state.dayTime > 0.54 && this.state.dayTime < 0.96;
     this.state.players.forEach((p, sid) => {
       if (!p.connected) return;
       if (p.status === "downed") {
@@ -1178,7 +1216,10 @@ export class IslandRoom extends Room {
           p.hunger = 65;
           p.thirst = 65;
           p.status = "alive";
+          p.action = "idle";
           p.reviveProgress = 0;
+          const client = this.clients.find((c) => c.sessionId === sid);
+          client?.send("reconcile", { x: p.x, y: p.y, z: p.z, seq: p.lastSeq });
           this._pushSystemChat(`${p.name} respawned at camp.`);
         }
         return;

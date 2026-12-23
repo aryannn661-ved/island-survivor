@@ -525,6 +525,7 @@ label.field-label {
   position: relative;
   overflow: hidden;
   pointer-events: auto;
+  cursor: pointer;
 }
 
 .mission-box {

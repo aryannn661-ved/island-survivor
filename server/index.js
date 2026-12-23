@@ -70,7 +70,8 @@ export function createIslandServer(options = {}) {
         name: snap.roomName || "Island Camp",
         phase: snap.phase || "playing",
         players: 0,
-        maxPlayers: MAX_PLAYERS,
+        maxPlayers: snap.maxPlayers || MAX_PLAYERS,
+        isPrivate: Boolean(snap.isPrivate),
       });
     }
     return res.status(404).json({ found: false, error: "Room code not found" });

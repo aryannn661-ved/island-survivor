@@ -94,6 +94,6 @@ export class WildlifeRig {
   }
 
   dispose() {
-    this.root.dispose();
+    this.root.dispose(false, true);
   }
 }

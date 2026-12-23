@@ -14,7 +14,7 @@ export const MAIN_ISLAND = { x: 0, z: 0, r: 58 };
 export const SPIT_ISLAND = { x: 34, z: 28, r: 24 };
 export const LIGHTHOUSE_ISLAND = { x: -58, z: -64, r: 20 };
 export const CAVE_CENTER = { x: -24, z: 18 };
-export const DOCK_POS = { x: 24, z: -34 };
+export const DOCK_POS = { x: 19.5, z: -19.5 };
 export const SPRING_POS = { x: 4, z: 16 };
 export const CAMP_CENTER = { x: 6, z: -8 };
 
@@ -223,8 +223,10 @@ export function getTerrainHeight(x, z) {
   const lx = x - LIGHTHOUSE_ISLAND.x;
   const lz = z - LIGHTHOUSE_ISLAND.z;
   const distLight = Math.sqrt(lx * lx + lz * lz);
-  const rLight = Math.max(0, 1 - distLight / LIGHTHOUSE_ISLAND.r);
-  const hLight = Math.pow(rLight, 1.15) * 11.2 - 2.5;
+  const lAng = Math.atan2(lz, lx);
+  const lLobe = Math.sin(lAng * 3.0 + 0.8) * 2.2 + Math.cos(lAng * 2.0 - 0.5) * 1.4;
+  const rLight = Math.max(0, 1 - distLight / (LIGHTHOUSE_ISLAND.r + lLobe));
+  const hLight = Math.pow(rLight, 1.55) * 10.6 - 2.3;
 
   // Combine islands smoothly with seabed floor
   let h = Math.max(hMain, hSpit, hLight);

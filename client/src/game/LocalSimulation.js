@@ -18,6 +18,7 @@ import {
   SPRING_POS,
   STRUCTURES,
   WATER_LEVEL,
+  WORLD_RADIUS,
 } from "@shared/constants.js";
 import { clamp } from "@shared/sanitize.js";
 
@@ -369,36 +370,55 @@ export class LocalSimulation {
   storageTransfer(structureId, itemId, dir, qty = 1) {
     const st = this.state.structures.get(structureId);
     const spec = ITEMS[itemId];
-    if (!st || !spec) return;
+    if (!st || !spec) return false;
     let box = {};
     try { box = JSON.parse(st.storageJson || "{}"); } catch {}
     if (dir === "deposit") {
-      const m = Math.min(this.inventory[itemId] || 0, qty);
-      if (m <= 0) return;
-      this.inventory[itemId] -= m;
+      const curBox = Number(box[itemId]) || 0;
+      const free = Math.max(0, spec.maxStack - curBox);
+      const m = Math.min(Number(this.inventory[itemId]) || 0, qty, free);
+      if (m <= 0) {
+        if ((Number(this.inventory[itemId]) || 0) > 0 && free <= 0) {
+          this.onToast("warn", `Storage box is full of ${spec.name}.`);
+        }
+        return false;
+      }
+      this.inventory[itemId] = (Number(this.inventory[itemId]) || 0) - m;
       if (this.inventory[itemId] <= 0) delete this.inventory[itemId];
-      box[itemId] = clamp((box[itemId] || 0) + m, 0, spec.maxStack);
+      box[itemId] = curBox + m;
     } else {
-      const m = Math.min(box[itemId] || 0, qty);
-      if (m <= 0) return;
-      box[itemId] -= m;
+      const curInv = Number(this.inventory[itemId]) || 0;
+      const free = Math.max(0, spec.maxStack - curInv);
+      const m = Math.min(Number(box[itemId]) || 0, qty, free);
+      if (m <= 0) {
+        if ((Number(box[itemId]) || 0) > 0 && free <= 0) {
+          this.onToast("warn", `Inventory full for ${spec.name}.`);
+        }
+        return false;
+      }
+      box[itemId] = (Number(box[itemId]) || 0) - m;
       if (box[itemId] <= 0) delete box[itemId];
-      this.inventory[itemId] = clamp((this.inventory[itemId] || 0) + m, 0, spec.maxStack);
+      this.inventory[itemId] = curInv + m;
     }
     st.storageJson = JSON.stringify(box);
     this._syncInv();
     this.save();
+    return true;
   }
 
   consume(itemId) {
     const spec = ITEMS[itemId];
     const p = this.getLocalPlayer();
-    if (!spec || !p || !this._hasCost({ [itemId]: 1 })) return;
+    if (!spec || !["food", "drink", "medical"].includes(spec.category) || !p || !this._hasCost({ [itemId]: 1 })) {
+      return false;
+    }
     this._consumeCost({ [itemId]: 1 });
     if (spec.hunger) p.hunger = clamp(p.hunger + spec.hunger, 0, 100);
     if (spec.thirst) p.thirst = clamp(p.thirst + spec.thirst, 0, 100);
     if (spec.health) p.health = clamp(p.health + spec.health, 1, 100);
     this.onToast("ok", `Used ${spec.name}.`);
+    this.save();
+    return true;
   }
 
   attackWildlife(id) {
@@ -542,7 +562,17 @@ export class LocalSimulation {
         dayCount: this.state.dayCount,
         weather: this.state.weather,
         nextStructId: this.nextStructId,
-        player: p ? { x: p.x, y: p.y, z: p.z, health: p.health, hunger: p.hunger, thirst: p.thirst } : null,
+        player: p
+          ? {
+              x: p.x,
+              y: p.y,
+              z: p.z,
+              health: p.health,
+              hunger: p.hunger,
+              thirst: p.thirst,
+              equipped: p.equipped || "axe",
+            }
+          : null,
         inventory: this.inventory,
         boat: { ...this.state.boat, driverId: "" },
         structures,
@@ -559,27 +589,63 @@ export class LocalSimulation {
       const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) return;
       const d = JSON.parse(raw);
-      if (Number.isFinite(d.dayTime)) this.state.dayTime = d.dayTime;
-      if (Number.isFinite(d.dayCount)) this.state.dayCount = d.dayCount;
+      if (!d || typeof d !== "object") return;
+      if (Number.isFinite(d.dayTime)) this.state.dayTime = ((d.dayTime % 1) + 1) % 1;
+      if (Number.isFinite(d.dayCount) && d.dayCount >= 1) this.state.dayCount = Math.floor(d.dayCount);
       if (d.weather) this.state.weather = d.weather;
-      if (d.nextStructId) this.nextStructId = d.nextStructId;
+      if (Number.isFinite(d.nextStructId) && d.nextStructId >= 1) this.nextStructId = Math.floor(d.nextStructId);
       if (d.inventory && typeof d.inventory === "object") {
-        this.inventory = { ...d.inventory };
+        const cleanInv = {};
+        for (const [k, v] of Object.entries(d.inventory)) {
+          if (ITEMS[k] && Number.isFinite(Number(v)) && Number(v) > 0) {
+            cleanInv[k] = clamp(Math.floor(Number(v)), 1, ITEMS[k].maxStack);
+          }
+        }
+        this.inventory = cleanInv;
         this._syncInv();
       }
-      if (d.player) {
+      if (d.player && typeof d.player === "object") {
         const p = this.getLocalPlayer();
-        if (p) Object.assign(p, d.player);
+        if (p) {
+          if (Number.isFinite(d.player.x)) p.x = clamp(d.player.x, -WORLD_RADIUS + 6, WORLD_RADIUS - 6);
+          if (Number.isFinite(d.player.z)) p.z = clamp(d.player.z, -WORLD_RADIUS + 6, WORLD_RADIUS - 6);
+          const minY = Math.max(WATER_LEVEL - 0.2, getTerrainHeight(p.x, p.z));
+          p.y = Number.isFinite(d.player.y) ? clamp(d.player.y, minY, minY + 4) : minY;
+          if (Number.isFinite(d.player.health)) p.health = clamp(d.player.health, 1, 100);
+          if (Number.isFinite(d.player.hunger)) p.hunger = clamp(d.player.hunger, 0, 100);
+          if (Number.isFinite(d.player.thirst)) p.thirst = clamp(d.player.thirst, 0, 100);
+          if (d.player.equipped && (d.player.equipped === "hand" || this.inventory[d.player.equipped])) {
+            p.equipped = d.player.equipped;
+          }
+          p.status = "alive"; // boat.driverId is always cleared on save
+          p.action = "idle";
+        }
       }
-      if (d.boat) Object.assign(this.state.boat, d.boat);
+      if (d.boat && typeof d.boat === "object") {
+        this.state.boat.x = Number.isFinite(d.boat.x) ? clamp(d.boat.x, -WORLD_RADIUS + 6, WORLD_RADIUS - 6) : this.state.boat.x;
+        this.state.boat.z = Number.isFinite(d.boat.z) ? clamp(d.boat.z, -WORLD_RADIUS + 6, WORLD_RADIUS - 6) : this.state.boat.z;
+        this.state.boat.y = WATER_LEVEL;
+        this.state.boat.rot = Number.isFinite(d.boat.rot) ? d.boat.rot : this.state.boat.rot;
+        this.state.boat.repairProgress = clamp(Number(d.boat.repairProgress) || 0, 0, BOAT_MAX_REPAIR);
+        this.state.boat.repaired = Boolean(d.boat.repaired);
+        this.state.boat.driverId = "";
+      }
       if (Array.isArray(d.structures)) {
         this.state.structures.clear();
-        d.structures.forEach((s) => this.state.structures.set(s.id, s));
+        d.structures.forEach((s) => {
+          if (s && s.id && s.type && Number.isFinite(s.x) && Number.isFinite(s.z)) {
+            this.state.structures.set(s.id, s);
+          }
+        });
       }
       if (Array.isArray(d.missions)) {
         d.missions.forEach((sm) => {
+          if (!sm || !sm.id) return;
           const m = this.state.missions.find((x) => x.id === sm.id);
-          if (m) { m.progress = sm.progress; m.completed = sm.completed; }
+          if (m) {
+            m.progress = clamp(Number(sm.progress) || 0, 0, m.target);
+            m.completed = Boolean(sm.completed);
+          }
         });
       }
       this.onToast("ok", "Solo progress restored!");

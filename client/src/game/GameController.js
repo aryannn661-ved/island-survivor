@@ -66,6 +66,7 @@ export class GameController {
     this.timeSec = 0;
     this.lastHudPush = 0;
     this.menuOrbitAngle = 0.35;
+    this.lastLocalStatus = null;
 
     this._initEngine();
   }
@@ -149,6 +150,8 @@ export class GameController {
     );
     const p = this.localSim.getLocalPlayer();
     this.localPos = { x: p.x, y: p.y, z: p.z, rot: p.rot || 0, vy: 0 };
+    this.equipped = p.equipped || "axe";
+    this.lastLocalStatus = p.status || "alive";
     this.syncFromState(this.localSim.state, this.localSim.localId);
     this.controls.setEnabled(true);
     this.cb.onModeChanged?.("solo");
@@ -156,7 +159,10 @@ export class GameController {
 
   enterMultiplayerLobby() {
     this.sound.unlock();
+    this.buildType = null;
+    this.world.setBuildGhost(false);
     this.mode = "lobby";
+    this.lastLocalStatus = null;
     this.controls.setEnabled(false);
     this.cb.onModeChanged?.("lobby");
   }
@@ -170,9 +176,12 @@ export class GameController {
       const me = room.state.players?.get(room.sessionId);
       if (me) {
         this.localPos = { x: me.x, y: me.y, z: me.z, rot: me.rot || 0, vy: 0 };
+        this.equipped = me.equipped || "axe";
+        this.lastLocalStatus = me.status || "alive";
       } else {
         const sp = getSpawnPoint(0);
         this.localPos = { x: sp.x, y: sp.y, z: sp.z, rot: 0, vy: 0 };
+        this.lastLocalStatus = "alive";
       }
       this.syncFromState(room.state, room.sessionId);
     }
@@ -186,6 +195,7 @@ export class GameController {
     this.controls.setEnabled(false);
     this.mode = "menu";
     this.localSim = null;
+    this.lastLocalStatus = null;
     this._clearDynamicEntities();
     this._populateMenuPreview();
     this.cb.onModeChanged?.("menu");
@@ -322,7 +332,6 @@ export class GameController {
       }
     } else if (this.mode === "multi") {
       this.net.send("build", { type: this.buildType, x: target.x, z: target.z, rot: this.buildRot });
-      this.sound.playBuild();
     }
   }
 
@@ -344,25 +353,28 @@ export class GameController {
   }
 
   consumeItem(itemId) {
-    if (this.mode === "solo" && this.localSim) this.localSim.consume(itemId);
-    else if (this.mode === "multi") this.net.send("consume", { itemId });
-    this.sound.playPickup();
+    if (this.mode === "solo" && this.localSim) {
+      if (this.localSim.consume(itemId)) this.sound.playPickup();
+    } else if (this.mode === "multi") {
+      this.net.send("consume", { itemId });
+    }
   }
 
   shareItem(targetId, itemId, qty = 1) {
-    if (this.mode === "multi") {
+    if (this.mode === "multi" && targetId) {
       this.net.send("share_item", { targetId, itemId, qty });
-      this.sound.playPickup();
     }
   }
 
   storageTransfer(structureId, itemId, dir, qty = 1) {
     if (this.mode === "solo" && this.localSim) {
-      this.localSim.storageTransfer(structureId, itemId, dir, qty);
+      if (this.localSim.storageTransfer(structureId, itemId, dir, qty)) {
+        this.sound.playClick();
+      }
     } else if (this.mode === "multi") {
       this.net.send("storage_transfer", { structureId, itemId, dir, qty });
+      this.sound.playClick();
     }
-    this.sound.playClick();
   }
 
   toggleMutePlayer(sid) {
@@ -392,8 +404,10 @@ export class GameController {
     if (localRig) localRig.triggerSwing();
 
     if (prompt.kind === "revive") {
-      this.net.send("revive", { targetId: prompt.id });
-      this.sound.playPickup();
+      if (this.mode === "multi") {
+        this.net.send("revive", { targetId: prompt.id });
+        this.sound.playPickup();
+      }
     } else if (prompt.kind === "node") {
       if (this.mode === "solo" && this.localSim) this.localSim.harvest(prompt.id);
       else this.net.send("harvest", { nodeId: prompt.id });
@@ -542,6 +556,19 @@ export class GameController {
 
     const localId = this.getLocalSessionId();
     const me = state?.players?.get(localId);
+    if (me) {
+      const prevStatus = this.lastLocalStatus;
+      this.lastLocalStatus = me.status;
+      if (this.mode === "multi" && prevStatus !== me.status) {
+        if ((prevStatus === "downed" && me.status === "alive") || me.status === "sailing") {
+          this.localPos.x = me.x;
+          this.localPos.y = me.y;
+          this.localPos.z = me.z;
+          this.localPos.vy = 0;
+          this.grounded = true;
+        }
+      }
+    }
     const input = this.controls.getInputVector();
     let action = "idle";
 
@@ -628,6 +655,7 @@ export class GameController {
         });
       }
     } else if (me?.status === "downed") {
+      this.controls.consumeJump();
       action = "downed";
     }
 

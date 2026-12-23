@@ -34,6 +34,13 @@ async function startTempServer(snapshotDir) {
   };
 }
 
+function attachQuietListeners(room) {
+  for (const type of ["welcome", "toast", "game_started", "reconcile", "build_ok", "harvest_ok", "harvest_hit", "craft_ok", "mission_complete", "pong"]) {
+    room.onMessage(type, () => {});
+  }
+  return room;
+}
+
 test("ISLAND SURVIVOR — Full Authoritative Multiplayer Test Suite (10 scenarios)", async (t) => {
   const snapDir = fs.mkdtempSync(path.join(os.tmpdir(), "island-snap-"));
   let server = await startTempServer(snapDir);
@@ -49,29 +56,31 @@ test("ISLAND SURVIVOR — Full Authoritative Multiplayer Test Suite (10 scenario
   try {
     await t.test("1. Two players join one room & real player count is reported", async () => {
       roomCode = "TST4AB";
-      rA = await clientA.create("island", {
+      rA = attachQuietListeners(await clientA.create("island", {
         roomCode,
-        roomName: "Test Cove",
+        roomName: "Explorer's Cove",
         isPrivate: true,
+        maxPlayers: 4,
         name: "Vedansh",
         avatar: "scout",
         platform: "pc",
         playerKey: "key_vedansh",
-      });
+      }));
       await wait(120);
 
       const lookup = await fetch(`${server.httpUrl}/api/room-by-code/${roomCode}`).then((r) => r.json());
       assert.equal(lookup.found, true);
       assert.equal(lookup.live, true);
       assert.equal(lookup.players, 1);
+      assert.equal(lookup.maxPlayers, 4);
 
-      rB = await clientB.joinOrCreate("island", {
+      rB = attachQuietListeners(await clientB.joinOrCreate("island", {
         roomCode,
         name: "Aarav",
         avatar: "warden",
         platform: "mobile",
         playerKey: "key_aarav",
-      });
+      }));
       await waitFor(() => rA.state.players.size === 2 && rB.state.players.size === 2);
       assert.equal(rA.state.players.size, 2);
       assert.equal(rA.state.players.get(rA.sessionId).isHost, true);
@@ -79,20 +88,20 @@ test("ISLAND SURVIVOR — Full Authoritative Multiplayer Test Suite (10 scenario
     });
 
     await t.test("2 & 8. Four players (Android/PC mix) explore together after host starts", async () => {
-      rC = await clientC.joinOrCreate("island", {
+      rC = attachQuietListeners(await clientC.joinOrCreate("island", {
         roomCode,
         name: "Maya",
         avatar: "coral",
         platform: "mobile",
         playerKey: "key_maya",
-      });
-      rD = await clientD.joinOrCreate("island", {
+      }));
+      rD = attachQuietListeners(await clientD.joinOrCreate("island", {
         roomCode,
         name: "Rohan",
         avatar: "helm",
         platform: "pc",
         playerKey: "key_rohan",
-      });
+      }));
       await waitFor(() => rA.state.players.size === 4);
 
       // Non-host cannot start the game!
@@ -181,11 +190,23 @@ test("ISLAND SURVIVOR — Full Authoritative Multiplayer Test Suite (10 scenario
       assert.equal(await waitFor(() => rD.state.structures.size === before + 1), true);
     });
 
-    await t.test("9. Anti-cheat speed hack clamping & chat anti-spam", async () => {
+    await t.test("9. Anti-cheat speed hack clamping, chat anti-spam, & share maxStack protection", async () => {
       let reconciled = false;
       rC.onMessage("reconcile", () => { reconciled = true; });
       rC.send("move", { x: 115, y: 5, z: -115, rot: 0, action: "run", seq: 99 });
       assert.equal(await waitFor(() => reconciled), true, "Server must reject impossible teleport");
+
+      // Sharing a maxStack=1 tool (axe) when recipient already has 1 axe must NOT destroy sender's axe
+      const cInvBefore = JSON.parse(rC.state.players.get(rC.sessionId).inventoryJson);
+      let fullWarn = false;
+      rC.onMessage("toast", (m) => {
+        if (m.text && m.text.includes("cannot hold more")) fullWarn = true;
+      });
+      rC.send("share_item", { targetId: rD.sessionId, itemId: "axe", qty: 1 });
+      await wait(180);
+      const cInvAfter = JSON.parse(rC.state.players.get(rC.sessionId).inventoryJson);
+      assert.equal(fullWarn, true, "Server must warn when target cannot hold more of item");
+      assert.equal(cInvAfter.axe, cInvBefore.axe, "Sender must not lose item when recipient stack is full");
 
       // Chat anti-spam check
       let spamWarn = false;
@@ -208,7 +229,7 @@ test("ISLAND SURVIVOR — Full Authoritative Multiplayer Test Suite (10 scenario
       assert.equal(await waitFor(() => rA.state.players.get(oldSid)?.connected === false), true);
 
       // Reconnect using token
-      rD = await clientD.reconnect(reconnectToken);
+      rD = attachQuietListeners(await clientD.reconnect(reconnectToken));
       assert.equal(await waitFor(() => rA.state.players.get(oldSid)?.connected === true), true);
       assert.equal(rD.sessionId, oldSid);
     });
@@ -221,7 +242,7 @@ test("ISLAND SURVIVOR — Full Authoritative Multiplayer Test Suite (10 scenario
       assert.equal(newHost.isHost, true);
     });
 
-    await t.test("10. Server restart & session recovery preserves structures", async () => {
+    await t.test("10. Server restart & session recovery preserves structures, roomName, and maxPlayers", async () => {
       const savedStructCount = rB.state.structures.size;
       // Shut down server cleanly (persists snapshot)
       await rB.leave(true);
@@ -233,20 +254,24 @@ test("ISLAND SURVIVOR — Full Authoritative Multiplayer Test Suite (10 scenario
       // Restart brand new server instance pointing at same snapshotDir
       server = await startTempServer(snapDir);
 
-      // Lookup confirms recoverable snapshot exists
+      // Lookup confirms recoverable snapshot exists with preserved metadata
       const lookup = await fetch(`${server.httpUrl}/api/room-by-code/${roomCode}`).then((r) => r.json());
       assert.equal(lookup.found, true);
       assert.equal(lookup.recoverable, true);
+      assert.equal(lookup.name, "Explorer's Cove");
+      assert.equal(lookup.maxPlayers, 4);
 
       // Rejoin room by code -> world restored!
       const freshClient = new Client(server.wsUrl);
-      const recoveredRoom = await freshClient.joinOrCreate("island", {
+      const recoveredRoom = attachQuietListeners(await freshClient.joinOrCreate("island", {
         roomCode,
         name: "Vedansh",
         playerKey: "key_vedansh",
-      });
+      }));
       await wait(200);
       assert.equal(recoveredRoom.state.structures.size, savedStructCount, "Player-built structures must survive server restart");
+      assert.equal(recoveredRoom.state.roomName, "Explorer's Cove", "Apostrophe in room name must survive restart");
+      assert.equal(recoveredRoom.state.maxPlayers, 4, "maxPlayers must survive restart");
       await recoveredRoom.leave(true);
     });
   } finally {
