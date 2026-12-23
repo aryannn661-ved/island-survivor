@@ -20,11 +20,18 @@ function getOrCreatePlayerKey() {
 }
 
 export function resolveServerEndpoints() {
-  const custom = typeof window !== "undefined" ? localStorage.getItem("island_survivor_server_url") : "";
-  if (custom && /^https?:\/\//i.test(custom)) {
-    const clean = custom.replace(/\/+$/, "");
-    const ws = clean.replace(/^http/i, "ws");
-    return { http: clean, ws };
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    const paramServer = params.get("server");
+    if (paramServer && /^https?:\/\//i.test(paramServer)) {
+      const clean = paramServer.replace(/\/+$/, "");
+      return { http: clean, ws: clean.replace(/^http/i, "ws") };
+    }
+    const custom = localStorage.getItem("island_survivor_server_url");
+    if (custom && /^https?:\/\//i.test(custom)) {
+      const clean = custom.replace(/\/+$/, "");
+      return { http: clean, ws: clean.replace(/^http/i, "ws") };
+    }
   }
   const loc = window.location;
   // In Vite dev mode (5173), proxy handles /api and /matchmake on the same origin!
@@ -37,11 +44,17 @@ export function resolveServerEndpoints() {
 
 export function isStaticHostWithoutBackend() {
   if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  const paramServer = params.get("server");
+  if (paramServer && /^https?:\/\//i.test(paramServer)) return false;
   const custom = localStorage.getItem("island_survivor_server_url");
   if (custom && /^https?:\/\//i.test(custom)) return false;
   const host = window.location.hostname || "";
   return /\.(github\.io|netlify\.app|vercel\.app|pages\.dev)$/i.test(host);
 }
+
+const STATIC_HOST_ERR =
+  "GitHub Pages only hosts the game frontend — it cannot run a live multiplayer WebSocket server. Deploy the free server (Render.com using render.yaml), then paste its https:// URL into Custom Server URL below.";
 
 export class NetworkClient {
   constructor(callbacks = {}) {
@@ -83,9 +96,9 @@ export class NetworkClient {
     }
   }
 
-  async _fetchJson(path, timeoutMs = 6000) {
+  async _fetchJson(path, timeoutMs = 8000) {
     if (isStaticHostWithoutBackend()) {
-      return { ok: false, status: 0, staticHost: true, data: { error: "No multiplayer backend URL configured." } };
+      return { ok: false, status: 0, staticHost: true, data: { error: STATIC_HOST_ERR } };
     }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -119,6 +132,10 @@ export class NetworkClient {
   }
 
   async createRoom(options = {}) {
+    if (isStaticHostWithoutBackend()) {
+      this._setStatus("error", STATIC_HOST_ERR);
+      throw new Error(STATIC_HOST_ERR);
+    }
     this.manualLeave = false;
     this._setStatus("connecting");
     const roomCode = this._genCode();
@@ -135,8 +152,8 @@ export class NetworkClient {
           playerKey: this.playerKey,
           password: options.password || "",
         }),
-        10000,
-        "Connection timed out. Server may be waking up or unavailable."
+        20000,
+        "Connection timed out. If using a free Render server, it may be waking up (~30s) — please try again."
       );
       this._attachRoom(room);
       return room;
@@ -147,6 +164,10 @@ export class NetworkClient {
   }
 
   async joinRoomByCode(code, options = {}) {
+    if (isStaticHostWithoutBackend()) {
+      this._setStatus("error", STATIC_HOST_ERR);
+      throw new Error(STATIC_HOST_ERR);
+    }
     const norm = normalizeRoomCode(code);
     if (!norm || norm.length < 4) {
       throw new Error("Please enter a valid room code.");
@@ -156,6 +177,9 @@ export class NetworkClient {
     try {
       // Verify room exists (or can recover from snapshot after restart)
       const check = await this.lookupRoomCode(norm);
+      if (check.status === 0 && check.data?.error) {
+        throw new Error(check.data.error);
+      }
       if (!check.data?.found) {
         throw new Error(`Room "${norm}" was not found or has ended.`);
       }
@@ -168,8 +192,8 @@ export class NetworkClient {
           playerKey: this.playerKey,
           password: options.password || "",
         }),
-        10000,
-        "Connection timed out while joining room."
+        20000,
+        "Connection timed out while joining room. If using a free server, wait ~30s and retry."
       );
       this._attachRoom(room);
       return room;

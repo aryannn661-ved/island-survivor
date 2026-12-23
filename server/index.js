@@ -26,7 +26,7 @@ export function createIslandServer(options = {}) {
   globalThis.__islandSnapshotStore = snapshotStore;
 
   const app = express();
-  app.use(cors());
+  app.use(cors({ origin: true, credentials: false, methods: ["GET", "POST", "OPTIONS"] }));
   app.use(express.json({ limit: "64kb" }));
 
   // Health & real server status endpoint (never fabricates fake player counts!)

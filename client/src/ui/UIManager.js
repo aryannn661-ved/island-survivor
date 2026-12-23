@@ -59,8 +59,12 @@ export class UIManager {
     this._initShell();
     this.render();
 
-    // Auto-check URL invite code (?room=ABC123)
+    // Auto-check URL invite code (?room=ABC123) & optional server URL (?server=https://...)
     const params = new URLSearchParams(window.location.search);
+    const serverParam = params.get("server");
+    if (serverParam) {
+      this.net.setServerUrl(serverParam);
+    }
     const inviteCode = params.get("room");
     if (inviteCode) {
       this.prefillRoomCode = inviteCode.toUpperCase().slice(0, 8);
@@ -383,7 +387,8 @@ export class UIManager {
       const isHost = Boolean(me?.isHost);
       const players = [];
       state.players?.forEach((p, sid) => players.push({ sid, ...p }));
-      const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+      const customSrv = localStorage.getItem("island_survivor_server_url");
+      const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}${customSrv ? `&server=${encodeURIComponent(customSrv)}` : ""}`;
 
       const maxP = state.maxPlayers || room.maxClients || 8;
       this.content.innerHTML = `
@@ -559,11 +564,18 @@ export class UIManager {
               </div>
 
               <details style="margin-top:auto;" ${staticNoBackend ? "open" : ""}>
-                <summary style="font-size:0.74rem;color:var(--sand-muted);cursor:pointer;">Custom Server URL (Advanced)</summary>
+                <summary style="font-size:0.74rem;color:var(--sand-muted);cursor:pointer;">Multiplayer Server URL (Required on GitHub Pages)</summary>
                 <div style="display:flex;gap:6px;margin-top:6px;">
                   <input type="url" id="serverUrlInput" placeholder="https://your-server.onrender.com" value="${escapeHtml(localStorage.getItem("island_survivor_server_url") || "")}" />
                   <button class="btn btn-sm" id="btnSaveServer">Save</button>
                 </div>
+                ${
+                  staticNoBackend
+                    ? `<div style="margin-top:6px;font-size:0.72rem;color:#ffd98a;line-height:1.35;">
+                         GitHub Pages cannot run WebSockets. <a href="https://render.com/deploy?repo=https://github.com/aryannn661-ved/island-survivor" target="_blank" rel="noopener" style="color:#6df7d8;font-weight:700;text-decoration:underline;">Deploy Free Server on Render →</a>, then paste its URL above and click Save.
+                       </div>`
+                    : ""
+                }
               </details>
             </div>
           </div>
