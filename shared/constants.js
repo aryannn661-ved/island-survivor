@@ -3,16 +3,16 @@
 
 export const GAME_TITLE = "ISLAND SURVIVOR";
 export const DEVELOPER_NAME = "VEDANSHHH GAMES";
-export const WORLD_RADIUS = 135;
+export const WORLD_RADIUS = 195;
 export const WATER_LEVEL = 0;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 export const TARGET_PLAYERS = 4;
 
-// Island geometry centers
-export const MAIN_ISLAND = { x: 0, z: 0, r: 58 };
-export const SPIT_ISLAND = { x: 34, z: 28, r: 24 };
-export const LIGHTHOUSE_ISLAND = { x: -58, z: -64, r: 20 };
+// Island geometry centers (extended tropical archipelago)
+export const MAIN_ISLAND = { x: 0, z: 0, r: 72 };
+export const SPIT_ISLAND = { x: 48, z: 38, r: 28 };
+export const LIGHTHOUSE_ISLAND = { x: -78, z: -84, r: 24 };
 export const CAVE_CENTER = { x: -24, z: 18 };
 export const DOCK_POS = { x: 19.5, z: -19.5 };
 export const SPRING_POS = { x: 4, z: 16 };
@@ -52,16 +52,18 @@ export const CHAT_BURST_MAX = 5;
 export const CHAT_BURST_WINDOW_MS = 8000;
 export const MAX_CHAT_HISTORY = 40;
 
-// Avatar roster (inspired by tropical survival explorers)
+// Avatar roster (multiple Boy & Girl tropical survival explorers)
 export const AVATARS = [
-  { id: "scout", name: "Reef Scout", skin: "#d9a982", tunic: "#2c6f78", accent: "#e8a54b", hair: "#2b211a", pants: "#4d4035" },
-  { id: "warden", name: "Dune Warden", skin: "#c9966e", tunic: "#8c6239", accent: "#d4b26a", hair: "#1e1612", pants: "#3e3024" },
-  { id: "smith", name: "Ember Smith", skin: "#b87c54", tunic: "#9e4b32", accent: "#f0b65e", hair: "#3d2316", pants: "#2f2c2a" },
-  { id: "tide", name: "Tide Watcher", skin: "#e0b794", tunic: "#365c87", accent: "#6bd4c8", hair: "#4a3222", pants: "#3b3a36" },
-  { id: "grove", name: "Grove Keeper", skin: "#9e6a45", tunic: "#3e6b43", accent: "#d9c275", hair: "#191512", pants: "#473728" },
-  { id: "helm", name: "Storm Helm", skin: "#cfa17e", tunic: "#5a4b3c", accent: "#c94f3b", hair: "#5a3d28", pants: "#28323d" },
-  { id: "coral", name: "Coral Medic", skin: "#e6c3a4", tunic: "#b85f4d", accent: "#f5e3c3", hair: "#2b1e16", pants: "#4e5359" },
-  { id: "mystic", name: "Sun Runner", skin: "#b3754e", tunic: "#b5853b", accent: "#39a09f", hair: "#1a1412", pants: "#3d332a" },
+  { id: "scout", name: "Reef Scout (Boy)", gender: "boy", skin: "#d9a982", tunic: "#2c6f78", accent: "#e8a54b", hair: "#2b211a", pants: "#4d4035" },
+  { id: "warden", name: "Dune Warden (Boy)", gender: "boy", skin: "#c9966e", tunic: "#8c6239", accent: "#d4b26a", hair: "#1e1612", pants: "#3e3024" },
+  { id: "smith", name: "Ember Smith (Boy)", gender: "boy", skin: "#b87c54", tunic: "#9e4b32", accent: "#f0b65e", hair: "#3d2316", pants: "#2f2c2a" },
+  { id: "helm", name: "Storm Helm (Boy)", gender: "boy", skin: "#cfa17e", tunic: "#5a4b3c", accent: "#c94f3b", hair: "#5a3d28", pants: "#28323d" },
+  { id: "ranger", name: "Cliff Ranger (Boy)", gender: "boy", skin: "#e0b794", tunic: "#355e47", accent: "#e3c57b", hair: "#241913", pants: "#3e3730" },
+  { id: "tide", name: "Tide Watcher (Girl)", gender: "girl", skin: "#e0b794", tunic: "#365c87", accent: "#6bd4c8", hair: "#4a3222", pants: "#3b3a36" },
+  { id: "coral", name: "Coral Medic (Girl)", gender: "girl", skin: "#e6c3a4", tunic: "#b85f4d", accent: "#f5e3c3", hair: "#2b1e16", pants: "#4e5359" },
+  { id: "grove", name: "Grove Keeper (Girl)", gender: "girl", skin: "#b57e58", tunic: "#3e6b43", accent: "#d9c275", hair: "#191512", pants: "#473728" },
+  { id: "mystic", name: "Sun Runner (Girl)", gender: "girl", skin: "#c88d65", tunic: "#b5853b", accent: "#39a09f", hair: "#1a1412", pants: "#3d332a" },
+  { id: "lagoon", name: "Lagoon Star (Girl)", gender: "girl", skin: "#d9a982", tunic: "#7d4b7a", accent: "#f5c77e", hair: "#362018", pants: "#323540" },
 ];
 
 // Resource / Item catalog

@@ -124,17 +124,21 @@ test("ISLAND SURVIVOR — Full Authoritative Multiplayer Test Suite (10 scenario
     });
 
     await t.test("3. Two players collecting the same resource simultaneously (lock protection)", async () => {
-      // Find a nearby driftwood or bush node with low HP
+      // Find the closest active driftwood, bush, or palm node to player A
+      const pA = rA.state.players.get(rA.sessionId);
+      const pB = rB.state.players.get(rB.sessionId);
       let node = null;
+      let bestDist = Infinity;
       rA.state.nodes.forEach((n) => {
-        if (!node && !n.depleted && (n.type === "driftwood" || n.type === "bush" || n.type === "palm")) {
-          node = n;
+        if (!n.depleted && (n.type === "driftwood" || n.type === "bush" || n.type === "palm")) {
+          const d = Math.hypot(n.x - pA.x, n.z - pA.z);
+          if (d < bestDist) {
+            bestDist = d;
+            node = n;
+          }
         }
       });
       assert.ok(node, "Expected an active resource node");
-
-      const pA = rA.state.players.get(rA.sessionId);
-      const pB = rB.state.players.get(rB.sessionId);
 
       // Move both within range via normal steps (avoid anti-cheat clamp)
       const moveClose = async (room, p, tx, tz) => {

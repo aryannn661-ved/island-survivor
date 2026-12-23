@@ -164,7 +164,7 @@ export function generateWorldData(seed = 202612) {
   let boarCount = 0;
   for (let i = 0; i < 60 && boarCount < 5; i++) {
     const a = rand() * Math.PI * 2;
-    const r = 14 + rand() * 24;
+    const r = 14 + rand() * 32;
     const x = MAIN_ISLAND.x + Math.cos(a) * r;
     const z = MAIN_ISLAND.z + Math.sin(a) * r;
     const y = getTerrainHeight(x, z);
@@ -187,6 +187,68 @@ export function generateWorldData(seed = 202612) {
       boarCount++;
     }
   }
+
+  // Helper to spawn friendly/island animals cleanly on land
+  const addLandAnimal = (type, count, minR, maxR, minH, maxH, hp, speed, avoidCamp = 6) => {
+    let added = 0;
+    for (let i = 0; i < 90 && added < count; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = minR + rand() * (maxR - minR);
+      const x = MAIN_ISLAND.x + Math.cos(a) * r;
+      const z = MAIN_ISLAND.z + Math.sin(a) * r;
+      const y = getTerrainHeight(x, z);
+      if (y < minH || y > maxH) continue;
+      if (Math.hypot(x - CAMP_CENTER.x, z - CAMP_CENTER.z) < avoidCamp) continue;
+      wildlife.push({
+        id: `w_${type}_${added + 1}`,
+        type,
+        x: Number(x.toFixed(2)),
+        y: Number(y.toFixed(2)),
+        z: Number(z.toFixed(2)),
+        homeX: Number(x.toFixed(2)),
+        homeZ: Number(z.toFixed(2)),
+        hp,
+        maxHp: hp,
+        rot: rand() * Math.PI * 2,
+        speed,
+        alive: true,
+        respawnAt: 0,
+      });
+      added++;
+    }
+  };
+
+  // Rabbits in grassy clearings & meadows
+  addLandAnimal("rabbit", 6, 8, 36, 1.4, 6.8, 20, 3.8, 6);
+  // Monkeys in palm groves & jungle hills
+  addLandAnimal("monkey", 5, 16, 46, 2.0, 8.8, 40, 4.0, 11);
+  // Fluffy sheep on sunny grassy terraces
+  addLandAnimal("sheep", 5, 10, 40, 1.8, 7.2, 45, 2.2, 8);
+  // Pigs near camp outskirts & jungle edge
+  addLandAnimal("pig", 5, 11, 38, 1.6, 6.8, 45, 2.6, 9);
+
+  // Friendly island dogs near camp & beach!
+  const dogSpots = [
+    { x: CAMP_CENTER.x + 5.2, z: CAMP_CENTER.z - 2.4 },
+    { x: CAMP_CENTER.x - 4.8, z: CAMP_CENTER.z - 3.6 },
+  ];
+  dogSpots.forEach((ds, idx) => {
+    wildlife.push({
+      id: `w_dog_${idx + 1}`,
+      type: "dog",
+      x: Number(ds.x.toFixed(2)),
+      y: Number(Math.max(WATER_LEVEL + 0.15, getTerrainHeight(ds.x, ds.z)).toFixed(2)),
+      z: Number(ds.z.toFixed(2)),
+      homeX: Number(ds.x.toFixed(2)),
+      homeZ: Number(ds.z.toFixed(2)),
+      hp: 80,
+      maxHp: 80,
+      rot: rand() * Math.PI * 2,
+      speed: 3.4,
+      alive: true,
+      respawnAt: 0,
+    });
+  });
 
   // Starter landmark props around the camp clearing (so Photo 3 & 4 vibe exists from frame 1!)
   const starterStructures = [

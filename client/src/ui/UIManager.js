@@ -1058,7 +1058,7 @@ export class UIManager {
     const half = w / 2;
     ctx.clearRect(0, 0, w, w);
 
-    const scale = w / 240;
+    const scale = w / 340;
     const toX = (wx) => half + wx * scale;
     const toY = (wz) => half + wz * scale;
 
@@ -1066,25 +1066,25 @@ export class UIManager {
     ctx.fillStyle = "rgba(10, 48, 68, 0.92)";
     ctx.fillRect(0, 0, w, w);
 
-    // Main island
+    // Main island (extended radius 72)
     ctx.fillStyle = "rgba(218, 198, 145, 0.78)";
     ctx.beginPath();
-    ctx.arc(toX(0), toY(0), 54 * scale, 0, Math.PI * 2);
+    ctx.arc(toX(0), toY(0), 68 * scale, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "rgba(74, 134, 62, 0.88)";
     ctx.beginPath();
-    ctx.arc(toX(0), toY(0), 40 * scale, 0, Math.PI * 2);
+    ctx.arc(toX(0), toY(0), 52 * scale, 0, Math.PI * 2);
     ctx.fill();
 
     // Spit island
     ctx.fillStyle = "rgba(218, 198, 145, 0.78)";
     ctx.beginPath();
-    ctx.arc(toX(34), toY(28), 20 * scale, 0, Math.PI * 2);
+    ctx.arc(toX(48), toY(38), 24 * scale, 0, Math.PI * 2);
     ctx.fill();
 
     // Lighthouse island
     ctx.beginPath();
-    ctx.arc(toX(LIGHTHOUSE_ISLAND.x), toY(LIGHTHOUSE_ISLAND.z), 16 * scale, 0, Math.PI * 2);
+    ctx.arc(toX(LIGHTHOUSE_ISLAND.x), toY(LIGHTHOUSE_ISLAND.z), 20 * scale, 0, Math.PI * 2);
     ctx.fill();
 
     // Landmarks
@@ -1265,6 +1265,7 @@ export class UIManager {
             ["medium", "Medium", "Balanced"],
             ["high", "High", "HD Quality"],
             ["ultra", "Ultra", "1080p+ Max"],
+            ["4k", "4K", "Ultra HD 2160p"],
           ]
             .map(
               ([id, name, sub]) => `
@@ -1281,6 +1282,7 @@ export class UIManager {
               <option value="auto" ${s.resolution === "auto" ? "selected" : ""}>Auto</option>
               <option value="720p" ${s.resolution === "720p" ? "selected" : ""}>720p</option>
               <option value="1080p" ${s.resolution === "1080p" ? "selected" : ""}>1080p Full HD</option>
+              <option value="4k" ${s.resolution === "4k" ? "selected" : ""}>4K Ultra HD (2160p)</option>
               <option value="native" ${s.resolution === "native" ? "selected" : ""}>Native DPR</option>
             </select>
           </div>

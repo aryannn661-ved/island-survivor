@@ -199,6 +199,27 @@ export class LocalSimulation {
       if (getTerrainHeight(x, z) > 2.2) addWild(`w_boar_${i}`, "boar", x, z, 3.5, 60);
     }
 
+    const scatterAnimal = (type, count, minR, maxR, minH, maxH, speed, hp, avoidCamp = 6) => {
+      let added = 0;
+      for (let i = 0; i < 80 && added < count; i++) {
+        const a = rand() * 6.28;
+        const r = minR + rand() * (maxR - minR);
+        const x = Math.cos(a) * r;
+        const z = Math.sin(a) * r;
+        const y = getTerrainHeight(x, z);
+        if (y < minH || y > maxH) continue;
+        if (Math.hypot(x - CAMP_CENTER.x, z - CAMP_CENTER.z) < avoidCamp) continue;
+        addWild(`w_${type}_${added + 1}`, type, x, z, speed, hp);
+        added++;
+      }
+    };
+    scatterAnimal("rabbit", 6, 8, 36, 1.4, 6.8, 3.8, 20, 6);
+    scatterAnimal("monkey", 5, 16, 46, 2.0, 8.8, 4.0, 40, 11);
+    scatterAnimal("sheep", 5, 10, 40, 1.8, 7.2, 2.2, 45, 8);
+    scatterAnimal("pig", 5, 11, 38, 1.6, 6.8, 2.6, 45, 9);
+    addWild("w_dog_1", "dog", CAMP_CENTER.x + 5.2, CAMP_CENTER.z - 2.4, 3.4, 80);
+    addWild("w_dog_2", "dog", CAMP_CENTER.x - 4.8, CAMP_CENTER.z - 3.6, 3.4, 80);
+
     this.state.missions = MISSIONS.map((m) => ({
       id: m.id,
       title: m.title,

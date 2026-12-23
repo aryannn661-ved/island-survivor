@@ -42,11 +42,12 @@ export class CharacterRig {
 
   _buildBody() {
     const pal = this._getAvatarPalette();
+    const isGirl = pal.gender === "girl";
     const s = this.scene;
 
     const skinMat = new StandardMaterial(`skin_${this.id}`, s);
     skinMat.diffuseColor = hexToColor3(pal.skin);
-    skinMat.specularColor = new Color3(0.12, 0.1, 0.08);
+    skinMat.specularColor = new Color3(0.14, 0.11, 0.08);
     this.skinMat = skinMat;
 
     const tunicMat = new StandardMaterial(`tunic_${this.id}`, s);
@@ -64,10 +65,11 @@ export class CharacterRig {
 
     const hairMat = new StandardMaterial(`hair_${this.id}`, s);
     hairMat.diffuseColor = hexToColor3(pal.hair);
+    hairMat.specularColor = new Color3(0.22, 0.18, 0.15);
     this.hairMat = hairMat;
 
-    // Ground contact shadow disc so character sits firmly on sand/grass
-    const shadow = MeshBuilder.CreateDisc(`shd_${this.id}`, { radius: 0.56, tessellation: 16 }, s);
+    // Ground contact shadow disc
+    const shadow = MeshBuilder.CreateDisc(`shd_${this.id}`, { radius: 0.56, tessellation: 18 }, s);
     shadow.rotation.x = Math.PI / 2;
     shadow.position.y = 0.04;
     const shdMat = new StandardMaterial(`shdm_${this.id}`, s);
@@ -81,125 +83,212 @@ export class CharacterRig {
 
     const bootMat = new StandardMaterial(`boot_${this.id}`, s);
     bootMat.diffuseColor = new Color3(0.24, 0.16, 0.1);
-    bootMat.specularColor = new Color3(0.14, 0.1, 0.08);
+    bootMat.specularColor = new Color3(0.16, 0.12, 0.08);
 
-    // Legs (tapered cylinders + leather boots!)
+    // Realistic tapered legs with knee joints & boots
     const makeLeg = (name, xOff) => {
       const pivot = new TransformNode(name, s);
-      pivot.position.set(xOff, 0.84, 0);
+      pivot.position.set(xOff, 0.88, 0);
       pivot.parent = this.bodyGroup;
-      const leg = MeshBuilder.CreateCylinder(`${name}_c`, {
-        diameterTop: 0.24, diameterBottom: 0.18, height: 0.62, tessellation: 8,
+      const thigh = MeshBuilder.CreateCylinder(`${name}_th`, {
+        diameterTop: isGirl ? 0.23 : 0.24, diameterBottom: 0.185, height: 0.42, tessellation: 10,
       }, s);
-      leg.position.y = -0.31;
-      leg.material = pantsMat;
-      leg.parent = pivot;
-      const boot = MeshBuilder.CreateBox(`${name}_b`, { width: 0.22, height: 0.22, depth: 0.3 }, s);
-      boot.position.set(0, -0.72, 0.05);
+      thigh.position.y = -0.21;
+      thigh.material = pantsMat;
+      thigh.parent = pivot;
+      const calf = MeshBuilder.CreateCylinder(`${name}_cf`, {
+        diameterTop: 0.175, diameterBottom: 0.14, height: 0.36, tessellation: 10,
+      }, s);
+      calf.position.y = -0.56;
+      calf.material = pantsMat;
+      calf.parent = pivot;
+      const boot = MeshBuilder.CreateBox(`${name}_b`, { width: 0.2, height: 0.19, depth: 0.3 }, s);
+      boot.position.set(0, -0.78, 0.055);
       boot.material = bootMat;
       boot.parent = pivot;
       return pivot;
     };
-    this.leftLegPivot = makeLeg(`ll_${this.id}`, -0.15);
-    this.rightLegPivot = makeLeg(`rl_${this.id}`, 0.15);
+    this.leftLegPivot = makeLeg(`ll_${this.id}`, isGirl ? -0.135 : -0.15);
+    this.rightLegPivot = makeLeg(`rl_${this.id}`, isGirl ? 0.135 : 0.15);
 
-    // Sculpted rounded torso & shoulders
+    // Hips & pelvis for realistic human silhouette
+    const hips = MeshBuilder.CreateCylinder(`hips_${this.id}`, {
+      diameterTop: isGirl ? 0.44 : 0.48,
+      diameterBottom: isGirl ? 0.52 : 0.49,
+      height: 0.22,
+      tessellation: 12,
+    }, s);
+    hips.scaling.set(1.0, 1.0, 0.72);
+    hips.position.y = 0.88;
+    hips.material = isGirl ? tunicMat : pantsMat;
+    hips.parent = this.bodyGroup;
+
+    // Sculpted upper torso (broader athletic shoulders for boy, tapered waist for girl)
     const torso = MeshBuilder.CreateCylinder(`torso_${this.id}`, {
-      diameterTop: 0.66, diameterBottom: 0.5, height: 0.72, tessellation: 10,
+      diameterTop: isGirl ? 0.56 : 0.66,
+      diameterBottom: isGirl ? 0.42 : 0.48,
+      height: 0.62,
+      tessellation: 12,
     }, s);
     torso.scaling.set(1.0, 1.0, 0.68);
-    torso.position.y = 1.2;
+    torso.position.y = 1.24;
     torso.material = tunicMat;
     torso.parent = this.bodyGroup;
 
-    // Leather waist belt + buckle + diagonal explorer sash (Photo 2 & 5!)
+    // Leather waist belt + buckle + diagonal explorer sash
     const belt = MeshBuilder.CreateCylinder(`belt_${this.id}`, {
-      diameter: 0.54, height: 0.13, tessellation: 10,
+      diameter: isGirl ? 0.45 : 0.51, height: 0.1, tessellation: 12,
     }, s);
     belt.scaling.set(1.0, 1.0, 0.72);
-    belt.position.y = 0.9;
+    belt.position.y = 0.94;
     belt.material = bootMat;
     belt.parent = this.bodyGroup;
 
-    const buckle = MeshBuilder.CreateBox(`bkl_${this.id}`, { width: 0.14, height: 0.11, depth: 0.06 }, s);
-    buckle.position.set(0, 0.9, 0.21);
+    const buckle = MeshBuilder.CreateBox(`bkl_${this.id}`, { width: 0.13, height: 0.1, depth: 0.06 }, s);
+    buckle.position.set(0, 0.94, 0.19);
     buckle.material = accentMat;
     buckle.parent = this.bodyGroup;
 
-    const sash = MeshBuilder.CreateBox(`sash_${this.id}`, { width: 0.12, height: 0.72, depth: 0.44 }, s);
+    const sash = MeshBuilder.CreateBox(`sash_${this.id}`, { width: 0.11, height: 0.68, depth: 0.42 }, s);
     sash.position.set(0, 1.24, 0.01);
     sash.rotation.z = 0.42;
     sash.material = accentMat;
     sash.parent = this.bodyGroup;
 
     // Detailed explorer backpack + rolled bedroll
-    const pack = MeshBuilder.CreateBox(`pack_${this.id}`, { width: 0.42, height: 0.46, depth: 0.22 }, s);
-    pack.position.set(0, 1.26, -0.25);
+    const pack = MeshBuilder.CreateBox(`pack_${this.id}`, { width: 0.4, height: 0.44, depth: 0.2 }, s);
+    pack.position.set(0, 1.28, -0.24);
     pack.material = bootMat;
     pack.parent = this.bodyGroup;
-    const roll = MeshBuilder.CreateCylinder(`roll_${this.id}`, { diameter: 0.16, height: 0.48, tessellation: 8 }, s);
+    const roll = MeshBuilder.CreateCylinder(`roll_${this.id}`, { diameter: 0.15, height: 0.44, tessellation: 10 }, s);
     roll.rotation.z = Math.PI / 2;
-    roll.position.set(0, 1.54, -0.25);
+    roll.position.set(0, 1.54, -0.24);
     roll.material = accentMat;
     roll.parent = this.bodyGroup;
 
-    // Neck + sculpted head + expressive eyes + explorer bandana
-    const neck = MeshBuilder.CreateCylinder(`nk_${this.id}`, { diameter: 0.2, height: 0.16, tessellation: 8 }, s);
-    neck.position.y = 1.6;
+    // Neck + sculpted head + realistic face features (eyes w/ sclera, brows, nose, ears, smile)
+    const neck = MeshBuilder.CreateCylinder(`nk_${this.id}`, { diameterTop: 0.16, diameterBottom: 0.19, height: 0.16, tessellation: 10 }, s);
+    neck.position.y = 1.62;
     neck.material = skinMat;
     neck.parent = this.bodyGroup;
 
-    const head = MeshBuilder.CreateSphere(`head_${this.id}`, { diameter: 0.48, segments: 12 }, s);
-    head.position.y = 1.85;
+    const head = MeshBuilder.CreateSphere(`head_${this.id}`, { diameter: 0.45, segments: 14 }, s);
+    head.scaling.set(0.94, 1.06, 0.98);
+    head.position.y = 1.88;
     head.material = skinMat;
     head.parent = this.bodyGroup;
 
-    const eyeMat = new StandardMaterial(`eye_${this.id}`, s);
-    eyeMat.diffuseColor = new Color3(0.08, 0.07, 0.06);
-    [-0.085, 0.085].forEach((ex, i) => {
-      const eye = MeshBuilder.CreateSphere(`ey_${this.id}_${i}`, { diameter: 0.055, segments: 6 }, s);
-      eye.position.set(ex, 1.87, 0.21);
-      eye.material = eyeMat;
-      eye.parent = this.bodyGroup;
+    // Ears
+    [-0.21, 0.21].forEach((ex, i) => {
+      const ear = MeshBuilder.CreateSphere(`ear_${this.id}_${i}`, { diameter: 0.085, segments: 6 }, s);
+      ear.scaling.set(0.55, 1.05, 0.7);
+      ear.position.set(ex, 1.88, -0.01);
+      ear.material = skinMat;
+      ear.parent = this.bodyGroup;
     });
 
-    const hair = MeshBuilder.CreateSphere(`hair_${this.id}`, { diameter: 0.51, segments: 10 }, s);
-    hair.scaling.set(1.02, 0.72, 1.06);
-    hair.position.set(0, 1.97, -0.04);
-    hair.material = hairMat;
-    hair.parent = this.bodyGroup;
+    // Eyes (white sclera + dark iris/pupil) + eyebrows
+    const scleraMat = new StandardMaterial(`scl_${this.id}`, s);
+    scleraMat.diffuseColor = new Color3(0.97, 0.97, 0.96);
+    const eyeMat = new StandardMaterial(`eye_${this.id}`, s);
+    eyeMat.diffuseColor = new Color3(0.08, 0.07, 0.06);
+    [-0.08, 0.08].forEach((ex, i) => {
+      const sclera = MeshBuilder.CreateSphere(`sc_${this.id}_${i}`, { diameter: 0.07, segments: 6 }, s);
+      sclera.position.set(ex, 1.9, 0.19);
+      sclera.material = scleraMat;
+      sclera.parent = this.bodyGroup;
+      const pupil = MeshBuilder.CreateSphere(`ey_${this.id}_${i}`, { diameter: 0.042, segments: 6 }, s);
+      pupil.position.set(ex, 1.9, 0.218);
+      pupil.material = eyeMat;
+      pupil.parent = this.bodyGroup;
+      const brow = MeshBuilder.CreateBox(`brw_${this.id}_${i}`, { width: 0.075, height: 0.016, depth: 0.02 }, s);
+      brow.position.set(ex, 1.955, 0.205);
+      brow.rotation.z = ex > 0 ? -0.08 : 0.08;
+      brow.material = hairMat;
+      brow.parent = this.bodyGroup;
+    });
 
-    const band = MeshBuilder.CreateTorus(`band_${this.id}`, { diameter: 0.46, thickness: 0.065, tessellation: 14 }, s);
-    band.position.set(0, 1.94, 0);
+    // Subtle nose bridge & smile
+    const nose = MeshBuilder.CreateSphere(`ns_${this.id}`, { diameter: 0.055, segments: 6 }, s);
+    nose.scaling.set(0.85, 0.9, 1.15);
+    nose.position.set(0, 1.855, 0.22);
+    nose.material = skinMat;
+    nose.parent = this.bodyGroup;
+
+    const mouthMat = new StandardMaterial(`mth_${this.id}`, s);
+    mouthMat.diffuseColor = new Color3(0.58, 0.28, 0.26);
+    const mouth = MeshBuilder.CreateBox(`mt_${this.id}`, { width: 0.095, height: 0.018, depth: 0.02 }, s);
+    mouth.position.set(0, 1.795, 0.202);
+    mouth.material = mouthMat;
+    mouth.parent = this.bodyGroup;
+
+    // Distinct sculpted Boy vs Girl hairstyle + explorer bandana
+    const hairCrown = MeshBuilder.CreateSphere(`hair_${this.id}`, { diameter: 0.49, segments: 12 }, s);
+    hairCrown.scaling.set(1.0, 0.74, 1.06);
+    hairCrown.position.set(0, 1.99, -0.03);
+    hairCrown.material = hairMat;
+    hairCrown.parent = this.bodyGroup;
+
+    if (isGirl) {
+      // Flowing ponytail + side locks for Girl characters
+      const pony = MeshBuilder.CreateCylinder(`pony_${this.id}`, { diameterTop: 0.14, diameterBottom: 0.08, height: 0.42, tessellation: 8 }, s);
+      pony.position.set(0, 1.82, -0.26);
+      pony.rotation.x = 0.28;
+      pony.material = hairMat;
+      pony.parent = this.bodyGroup;
+      [-0.2, 0.2].forEach((hx, i) => {
+        const lock = MeshBuilder.CreateCylinder(`hlk_${this.id}_${i}`, { diameterTop: 0.09, diameterBottom: 0.06, height: 0.26, tessellation: 6 }, s);
+        lock.position.set(hx, 1.82, 0.06);
+        lock.material = hairMat;
+        lock.parent = this.bodyGroup;
+      });
+    } else {
+      // Sculpted short forward fringe for Boy characters
+      const fringe = MeshBuilder.CreateBox(`frg_${this.id}`, { width: 0.34, height: 0.08, depth: 0.14 }, s);
+      fringe.position.set(0, 2.02, 0.16);
+      fringe.rotation.x = 0.22;
+      fringe.material = hairMat;
+      fringe.parent = this.bodyGroup;
+    }
+
+    const band = MeshBuilder.CreateTorus(`band_${this.id}`, { diameter: 0.44, thickness: 0.055, tessellation: 16 }, s);
+    band.position.set(0, 1.97, 0);
     band.material = accentMat;
     band.parent = this.bodyGroup;
 
-    // Tapered rounded arms + bracers
+    // Tapered sculpted arms with shoulders, forearms, bracers & hands
     const makeArm = (name, xOff) => {
       const pivot = new TransformNode(name, s);
       pivot.position.set(xOff, 1.48, 0);
       pivot.parent = this.bodyGroup;
-      const shoulder = MeshBuilder.CreateSphere(`${name}_s`, { diameter: 0.2, segments: 8 }, s);
+      const shoulder = MeshBuilder.CreateSphere(`${name}_s`, { diameter: isGirl ? 0.175 : 0.2, segments: 8 }, s);
       shoulder.material = tunicMat;
       shoulder.parent = pivot;
       const arm = MeshBuilder.CreateCylinder(`${name}_a`, {
-        diameterTop: 0.16, diameterBottom: 0.125, height: 0.6, tessellation: 8,
+        diameterTop: isGirl ? 0.14 : 0.16,
+        diameterBottom: isGirl ? 0.11 : 0.125,
+        height: 0.54,
+        tessellation: 8,
       }, s);
-      arm.position.y = -0.3;
+      arm.position.y = -0.27;
       arm.material = skinMat;
       arm.parent = pivot;
-      const cuff = MeshBuilder.CreateCylinder(`${name}_cf`, { diameter: 0.15, height: 0.12, tessellation: 8 }, s);
-      cuff.position.y = -0.46;
+      const cuff = MeshBuilder.CreateCylinder(`${name}_cf`, { diameter: 0.135, height: 0.1, tessellation: 8 }, s);
+      cuff.position.y = -0.44;
       cuff.material = bootMat;
       cuff.parent = pivot;
+      const hand = MeshBuilder.CreateSphere(`${name}_h`, { diameter: 0.125, segments: 8 }, s);
+      hand.position.y = -0.56;
+      hand.material = skinMat;
+      hand.parent = pivot;
       return pivot;
     };
-    this.leftArmPivot = makeArm(`la_${this.id}`, -0.38);
-    this.rightArmPivot = makeArm(`ra_${this.id}`, 0.38);
+    this.leftArmPivot = makeArm(`la_${this.id}`, isGirl ? -0.33 : -0.37);
+    this.rightArmPivot = makeArm(`ra_${this.id}`, isGirl ? 0.33 : 0.37);
 
     // Equipped tool attachment
     this.toolRoot = new TransformNode(`tool_${this.id}`, s);
-    this.toolRoot.position.set(0, -0.58, 0.16);
+    this.toolRoot.position.set(0, -0.56, 0.15);
     this.toolRoot.parent = this.rightArmPivot;
     this._rebuildTool(this.equipped);
   }

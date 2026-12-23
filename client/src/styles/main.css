@@ -857,8 +857,8 @@ label.field-label {
 /* ===== SETTINGS & INFO MODALS ===== */
 .preset-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 7px;
   margin-bottom: 14px;
 }
 

@@ -193,7 +193,7 @@ export class GameController {
     const perf = this.getPerfStats();
     return {
       ...perf,
-      gpu: String(gpu || "WebGL").slice(0, 64),
+      gpu: String(gpu || "WebGL").slice(0, 120),
       webgl: this.engine?.webGLVersion === 2 ? "WebGL 2.0" : "WebGL 1.0",
       dpr: Number((window.devicePixelRatio || 1).toFixed(2)),
       activeMeshes: this.scene?.getActiveMeshes()?.length || 0,

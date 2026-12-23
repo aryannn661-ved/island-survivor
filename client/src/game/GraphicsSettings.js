@@ -61,6 +61,20 @@ export const QUALITY_PRESETS = {
     exposure: 1.1,
     contrast: 1.18,
   },
+  "4k": {
+    preset: "4k",
+    label: "4K Ultra HD (2160p)",
+    resolution: "4k",
+    shadows: "2048",
+    antialias: true,
+    bloom: true,
+    sharpen: true,
+    waterQuality: "high",
+    viewDistance: "far",
+    particles: "high",
+    exposure: 1.12,
+    contrast: 1.2,
+  },
 };
 
 export function detectDefaultPreset() {
@@ -98,7 +112,7 @@ export function loadGraphicsSettings() {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return defaults;
     const validPreset = QUALITY_PRESETS[parsed.preset] ? parsed.preset : defaults.preset;
-    const validRes = ["auto", "720p", "1080p", "native"].includes(parsed.resolution)
+    const validRes = ["auto", "720p", "1080p", "4k", "native"].includes(parsed.resolution)
       ? parsed.resolution
       : defaults.resolution;
     const validShadows = ["off", "1024", "2048"].includes(parsed.shadows)
@@ -144,7 +158,7 @@ export function loadGraphicsSettings() {
 export function saveGraphicsSettings(settings) {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    localStorage.setItem("island_survivor_quality", settings.preset === "ultra" ? "high" : settings.preset);
+    localStorage.setItem("island_survivor_quality", settings.preset === "ultra" || settings.preset === "4k" ? "high" : settings.preset);
   } catch {
     // ignore storage errors
   }
@@ -153,7 +167,8 @@ export function saveGraphicsSettings(settings) {
 /**
  * Computes Babylon hardwareScalingLevel so:
  * - "720p" targets ~1280×720 pixel budget
- * - "1080p" targets full 1920×1080 pixel budget (or higher crispness on small screens up to 2.0× DPR)
+ * - "1080p" targets full 1920×1080 pixel budget
+ * - "4k" targets 3840×2160 pixel budget (safely capped at 2.5× DPR)
  * - "native" uses full devicePixelRatio (capped at 2.0× for thermal safety)
  * - "auto" adapts smoothly for mobile vs PC
  */
@@ -171,11 +186,16 @@ export function computeHardwareScalingLevel(settings) {
   } else if (settings.resolution === "1080p") {
     const targetPixels = 1920 * 1080;
     const desiredRatio = Math.sqrt(targetPixels / (cssW * cssH));
-    // Always render at least 1.0× CSS pixels; scale up to 1.5–2.0× to reach sharp 1080p buffer
     targetScale = Math.max(1.0, Math.min(Math.max(dpr, 1.5), Math.min(2.0, desiredRatio)));
     if (cssW * dpr >= 1920) {
       targetScale = Math.min(2.0, Math.max(1.0, 1920 / cssW));
     }
+  } else if (settings.resolution === "4k") {
+    const targetPixels = 3840 * 2160;
+    const desiredRatio = Math.sqrt(targetPixels / (cssW * cssH));
+    // Clamp safely so WebGL framebuffer never crashes on mobile GPUs
+    const maxScale = isMobile ? 2.0 : 2.5;
+    targetScale = Math.max(1.5, Math.min(maxScale, desiredRatio));
   } else if (settings.resolution === "native") {
     targetScale = Math.min(2.0, dpr);
   } else {
@@ -184,6 +204,5 @@ export function computeHardwareScalingLevel(settings) {
     targetScale = Math.min(cap, dpr);
   }
 
-  // Babylon hardwareScalingLevel is inverse of pixel ratio (0.5 => 2× sharper, 1.0 => 1× CSS)
-  return Math.max(0.5, Math.min(1.5, 1 / targetScale));
+  return Math.max(0.4, Math.min(1.5, 1 / targetScale));
 }

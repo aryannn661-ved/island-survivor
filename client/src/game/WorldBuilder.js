@@ -272,7 +272,7 @@ export class WorldBuilder {
     }
 
     // Painted golden-hour tropical sky dome with soft cumulus cloud banks
-    this.skyDome = MeshBuilder.CreateSphere("skyDome", { diameter: 420, segments: 24 }, scene);
+    this.skyDome = MeshBuilder.CreateSphere("skyDome", { diameter: 600, segments: 24 }, scene);
     const skyMat = new StandardMaterial("skyMat", scene);
     skyMat.backFaceCulling = false;
     skyMat.disableLighting = true;
@@ -474,8 +474,8 @@ export class WorldBuilder {
   }
 
   _createTerrain() {
-    const size = 260;
-    const segs = this.quality === "low" ? 96 : 132;
+    const size = 380;
+    const segs = this.quality === "low" ? 104 : 148;
     const positions = [];
     const indices = [];
     const uvs = [];
@@ -536,11 +536,12 @@ export class WorldBuilder {
     mesh.freezeWorldMatrix();
     this.terrainMesh = mesh;
 
-    // Scatter natural coastal boulders & submerged reef rocks (Photo 1, 3, 5!)
+    // Scatter natural coastal boulders & submerged reef rocks
     const rockCoords = [
       [26, -42], [18, -50], [-42, 32], [-50, 20], [58, 12], [48, -18],
       [34, 48], [-16, -48], [-48, -42], [62, 38], [2, -52], [42, -32],
       [-28, -28], [22, 38], [-12, 46], [52, 24], [38, -22], [-34, 44],
+      [74, 24], [-68, 42], [68, -42], [-58, -58], [82, 54], [-86, -62],
     ];
     rockCoords.forEach(([rx, rz], i) => {
       const h = getTerrainHeight(rx, rz);
@@ -558,20 +559,20 @@ export class WorldBuilder {
   }
 
   _createOceanAndFoam() {
-    // High-craft single-pass GLSL reef ocean (turquoise shallows, caustics, foam, Fresnel sky reflection!)
-    const sub = this.quality === "low" ? 24 : 42;
-    const water = MeshBuilder.CreateGround("ocean", { width: 420, height: 420, subdivisions: sub }, this.scene);
+    // High-craft single-pass GLSL reef ocean matching the extended 380m terrain
+    const sub = this.quality === "low" ? 28 : 48;
+    const water = MeshBuilder.CreateGround("ocean", { width: 620, height: 620, subdivisions: sub }, this.scene);
     water.position.y = WATER_LEVEL;
-    this.oceanMat = createOceanShaderMaterial(this.scene, this.oceanHeightMapTex, 260);
+    this.oceanMat = createOceanShaderMaterial(this.scene, this.oceanHeightMapTex, 380);
     water.material = this.oceanMat;
     water.isPickable = false;
     this.waterMesh = water;
   }
 
   _createDramaticLandmarks() {
-    // 1. Iconic distant misty volcanic mountain peak behind the cove (Photo 1 & 6!)
+    // 1. Iconic distant misty volcanic mountain peak behind the cove
     const peakRoot = new TransformNode("volcanicPeak", this.scene);
-    peakRoot.position.set(-76, -3.0, 96);
+    peakRoot.position.set(-106, -3.0, 128);
 
     const pSegs = 28;
     const pSize = 128;
