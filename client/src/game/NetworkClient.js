@@ -35,6 +35,14 @@ export function resolveServerEndpoints() {
   };
 }
 
+export function isStaticHostWithoutBackend() {
+  if (typeof window === "undefined") return false;
+  const custom = localStorage.getItem("island_survivor_server_url");
+  if (custom && /^https?:\/\//i.test(custom)) return false;
+  const host = window.location.hostname || "";
+  return /\.(github\.io|netlify\.app|vercel\.app|pages\.dev)$/i.test(host);
+}
+
 export class NetworkClient {
   constructor(callbacks = {}) {
     this.cb = callbacks;
@@ -76,11 +84,20 @@ export class NetworkClient {
   }
 
   async _fetchJson(path, timeoutMs = 6000) {
+    if (isStaticHostWithoutBackend()) {
+      return { ok: false, status: 0, staticHost: true, data: { error: "No multiplayer backend URL configured." } };
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetch(`${this.endpoints.http}${path}`, { signal: ctrl.signal });
-      const data = await res.json();
+      const text = await res.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        return { ok: false, status: res.status, data: { error: "Server returned HTML instead of JSON. Check Server URL." } };
+      }
       return { ok: res.ok, status: res.status, data };
     } finally {
       clearTimeout(timer);

@@ -13,6 +13,7 @@ import {
 } from "@shared/constants.js";
 import { escapeHtml } from "@shared/sanitize.js";
 import { LocalSimulation } from "../game/LocalSimulation.js";
+import { isStaticHostWithoutBackend } from "../game/NetworkClient.js";
 import { getDefaultSettings, QUALITY_PRESETS } from "../game/GraphicsSettings.js";
 import { renderAvatarSvg } from "./AvatarArt.js";
 
@@ -460,9 +461,13 @@ export class UIManager {
     }
 
     // Lobby entry screen (Create Room / Join by Code / Public Rooms)
+    const staticNoBackend = isStaticHostWithoutBackend();
     const serverStatusText = this.serverHealth
       ? `Online • ${this.serverHealth.connectedPlayers} real player(s) connected • ${this.serverHealth.activeRooms} active room(s)`
-      : "Server unreachable — start server or check Server URL below";
+      : staticNoBackend
+        ? "Static web preview — Single Player works offline. Set a live Colyseus Server URL below for Multiplayer."
+        : "Server unreachable — start server or check Server URL below";
+    const statusColor = this.serverHealth ? "#98eec2" : staticNoBackend ? "#ffd98a" : "#ffbbb5";
 
     this.content.innerHTML = `
       <div class="overlay-backdrop">
@@ -470,7 +475,7 @@ export class UIManager {
           <div class="panel-header">
             <div>
               <h2>Multiplayer Lobby</h2>
-              <div style="font-size:0.74rem;color:${this.serverHealth ? "#98eec2" : "#ffbbb5"};margin-top:2px;">
+              <div style="font-size:0.74rem;color:${statusColor};margin-top:2px;max-width:520px;line-height:1.35;">
                 ${escapeHtml(serverStatusText)}
               </div>
             </div>
@@ -553,7 +558,7 @@ export class UIManager {
                 }
               </div>
 
-              <details style="margin-top:auto;">
+              <details style="margin-top:auto;" ${staticNoBackend ? "open" : ""}>
                 <summary style="font-size:0.74rem;color:var(--sand-muted);cursor:pointer;">Custom Server URL (Advanced)</summary>
                 <div style="display:flex;gap:6px;margin-top:6px;">
                   <input type="url" id="serverUrlInput" placeholder="https://your-server.onrender.com" value="${escapeHtml(localStorage.getItem("island_survivor_server_url") || "")}" />
@@ -700,7 +705,10 @@ export class UIManager {
 
         <div class="hud-bottom-center">
           <div id="buildToolbar"></div>
-          <button id="interactPrompt" class="interact-prompt hidden"></button>
+          <div style="display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;">
+            <button id="interactPrompt" class="interact-prompt hidden"></button>
+            <button id="btnBoatConvert" class="boat-convert-btn hidden"></button>
+          </div>
           <div class="hotbar-row" id="hotbarRow"></div>
         </div>
 
@@ -730,6 +738,7 @@ export class UIManager {
     this.content.querySelector("#minimapCanvas")?.setAttribute("title", "Open Island Map (M)");
     this.content.querySelector("#minimapCanvas")?.addEventListener("click", () => this.togglePanel("map"));
     this.content.querySelector("#interactPrompt")?.addEventListener("click", () => this.gc.triggerInteract());
+    this.content.querySelector("#btnBoatConvert")?.addEventListener("click", () => this.gc.convertBoat());
 
     if (isTouch) this._bindMobileControls();
     this._renderChatBox();
@@ -978,6 +987,17 @@ export class UIManager {
       }
     }
 
+    // Boat <-> Ship convert button when sailing or near vessel
+    const convBtn = this.content.querySelector("#btnBoatConvert");
+    if (convBtn) {
+      const distToBoat = snap.boat && me ? Math.hypot(me.x - snap.boat.x, me.z - snap.boat.z) : Infinity;
+      const showConv = Boolean(snap.boat) && (me?.status === "sailing" || distToBoat < 9);
+      convBtn.classList.toggle("hidden", !showConv);
+      if (showConv) {
+        convBtn.textContent = snap.boat.boatType === "ship" ? "Convert to Boat" : "Convert to Ship";
+      }
+    }
+
     // Hotbar (patch only when quantities/equipped change so clicks/taps never miss mid-press!)
     const hb = this.content.querySelector("#hotbarRow");
     if (hb) {
@@ -1058,34 +1078,38 @@ export class UIManager {
     const half = w / 2;
     ctx.clearRect(0, 0, w, w);
 
-    const scale = w / 340;
+    const scale = w / 960; // Full 1 km × 1 km map ratio
     const toX = (wx) => half + wx * scale;
     const toY = (wz) => half + wz * scale;
 
     // Deep ocean backdrop
-    ctx.fillStyle = "rgba(10, 48, 68, 0.92)";
+    ctx.fillStyle = "rgba(8, 42, 62, 0.94)";
     ctx.fillRect(0, 0, w, w);
 
-    // Main island (extended radius 72)
-    ctx.fillStyle = "rgba(218, 198, 145, 0.78)";
-    ctx.beginPath();
-    ctx.arc(toX(0), toY(0), 68 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "rgba(74, 134, 62, 0.88)";
-    ctx.beginPath();
-    ctx.arc(toX(0), toY(0), 52 * scale, 0, Math.PI * 2);
-    ctx.fill();
+    // Subtle 1 km grid lines on full map
+    if (w >= 200) {
+      ctx.strokeStyle = "rgba(160, 225, 240, 0.08)";
+      ctx.lineWidth = 1;
+      for (let g = 1; g < 4; g++) {
+        const p = (w * g) / 4;
+        ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, w); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(w, p); ctx.stroke();
+      }
+    }
 
-    // Spit island
-    ctx.fillStyle = "rgba(218, 198, 145, 0.78)";
-    ctx.beginPath();
-    ctx.arc(toX(48), toY(38), 24 * scale, 0, Math.PI * 2);
-    ctx.fill();
+    const drawIsland = (cx, cz, rSand, rGrass) => {
+      ctx.fillStyle = "rgba(218, 198, 145, 0.8)";
+      ctx.beginPath(); ctx.arc(toX(cx), toY(cz), rSand * scale, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(74, 134, 62, 0.9)";
+      ctx.beginPath(); ctx.arc(toX(cx), toY(cz), rGrass * scale, 0, Math.PI * 2); ctx.fill();
+    };
 
-    // Lighthouse island
-    ctx.beginPath();
-    ctx.arc(toX(LIGHTHOUSE_ISLAND.x), toY(LIGHTHOUSE_ISLAND.z), 20 * scale, 0, Math.PI * 2);
-    ctx.fill();
+    // All 5 archipelago islands across 1 km × 1 km
+    drawIsland(0, 0, 86, 66);
+    drawIsland(64, 48, 32, 20);
+    drawIsland(LIGHTHOUSE_ISLAND.x, LIGHTHOUSE_ISLAND.z, 26, 15);
+    drawIsland(220, -260, 64, 46);
+    drawIsland(-290, 180, 70, 52);
 
     // Landmarks
     const showLabels = w >= 200;
@@ -1107,8 +1131,17 @@ export class UIManager {
     drawMark(CAVE_CENTER.x, CAVE_CENTER.z, "#5ee7ff", "Cave", showLabels ? 5 : 3);
     drawMark(DOCK_POS.x, DOCK_POS.z, "#ffca62", "Dock", showLabels ? 5 : 3, true);
     drawMark(LIGHTHOUSE_ISLAND.x, LIGHTHOUSE_ISLAND.z, "#fff5ce", "Lighthouse", showLabels ? 5 : 3.2);
+    drawMark(220, -260, "#7df2a8", "Atoll", showLabels ? 4.5 : 2.5);
+    drawMark(-290, 180, "#ffb88c", "Coral Peak", showLabels ? 4.5 : 2.5);
     if (snap.boat) {
-      drawMark(snap.boat.x, snap.boat.z, snap.boat.repaired ? "#6df7d8" : "#f08c4b", "Boat", showLabels ? 4.5 : 2.5, false);
+      drawMark(
+        snap.boat.x,
+        snap.boat.z,
+        snap.boat.repaired ? "#6df7d8" : "#f08c4b",
+        snap.boat.boatType === "ship" ? "Ship" : "Boat",
+        showLabels ? 4.5 : 2.5,
+        false
+      );
     }
 
     // Players

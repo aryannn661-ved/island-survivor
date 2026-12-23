@@ -160,6 +160,7 @@ export class BoatState extends Schema {
     this.rot = 0;
     this.repairProgress = 25;
     this.repaired = false;
+    this.boatType = "boat"; // "boat" | "ship"
     this.driverId = "";
   }
 }
@@ -171,6 +172,7 @@ defineTypes(BoatState, {
   rot: "float32",
   repairProgress: "uint8",
   repaired: "boolean",
+  boatType: "string",
   driverId: "string",
 });
 

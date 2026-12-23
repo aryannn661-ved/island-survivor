@@ -4,12 +4,15 @@ import {
   MAIN_ISLAND,
   SPIT_ISLAND,
   LIGHTHOUSE_ISLAND,
+  ATOLL_ISLAND,
+  CORAL_PEAK_ISLAND,
   CAVE_CENTER,
   DOCK_POS,
   SPRING_POS,
   CAMP_CENTER,
   NODE_TYPES,
   WATER_LEVEL,
+  findNearestNavigableWater,
 } from "../../shared/constants.js";
 
 function seededRng(seed) {
@@ -296,14 +299,22 @@ export function generateWorldData(seed = 202612) {
     },
   ];
 
-  // Dock sailboat (matches Photo 5!)
+  // Spawn palms & rocks on the two outer 1 km exploration islands!
+  scatter("palm", 14, 0.9, 9.5, 6.0, ATOLL_ISLAND, ATOLL_ISLAND.r - 5, 6);
+  scatter("rock", 8, 0.6, 10.5, 6.5, ATOLL_ISLAND, ATOLL_ISLAND.r - 4, 6);
+  scatter("palm", 16, 0.9, 11.5, 6.0, CORAL_PEAK_ISLAND, CORAL_PEAK_ISLAND.r - 5, 6);
+  scatter("rock", 10, 0.6, 12.5, 6.5, CORAL_PEAK_ISLAND, CORAL_PEAK_ISLAND.r - 4, 6);
+
+  // Dock sailboat spawned in guaranteed deep navigable water (prevents shoreline stuck glitch!)
+  const boatPos = findNearestNavigableWater(DOCK_POS.x + 5.5, DOCK_POS.z - 9.0, 0.65);
   const boat = {
-    x: DOCK_POS.x + 3.0,
+    x: boatPos.x,
     y: WATER_LEVEL,
-    z: DOCK_POS.z - 5.2,
+    z: boatPos.z,
     rot: -0.65,
     repairProgress: 25, // partially damaged, team repairs to 100% to sail!
     repaired: false,
+    boatType: "boat", // can convert between "boat" and "ship"!
     driverId: "",
   };
 

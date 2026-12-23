@@ -2,10 +2,12 @@
 // Mirrors the shared world rules so solo gameplay and multiplayer stay cohesive.
 import {
   BOAT_MAX_REPAIR,
+  BOAT_TYPES,
   CAMP_CENTER,
   CAVE_CENTER,
   DAY_CYCLE_SECONDS,
   DOCK_POS,
+  findNearestNavigableWater,
   getSpawnPoint,
   getTerrainHeight,
   ITEMS,
@@ -52,7 +54,10 @@ export class LocalSimulation {
       nodes: new Map(),
       structures: new Map(),
       wildlife: new Map(),
-      boat: { x: DOCK_POS.x + 3, y: WATER_LEVEL, z: DOCK_POS.z - 5.2, rot: -0.65, repairProgress: 25, repaired: false, driverId: "" },
+      boat: (() => {
+        const bp = findNearestNavigableWater(DOCK_POS.x + 5.5, DOCK_POS.z - 9.0, 0.65);
+        return { x: bp.x, y: WATER_LEVEL, z: bp.z, rot: -0.65, repairProgress: 25, repaired: false, boatType: "boat", driverId: "" };
+      })(),
       missions: [],
       chat: [],
     };
@@ -477,6 +482,16 @@ export class LocalSimulation {
     this.save();
   }
 
+  convertBoat() {
+    const next = this.state.boat.boatType === "ship" ? "boat" : "ship";
+    this.state.boat.boatType = next;
+    const safe = findNearestNavigableWater(this.state.boat.x, this.state.boat.z, 0.55);
+    this.state.boat.x = safe.x;
+    this.state.boat.z = safe.z;
+    this.onToast("ok", next === "ship" ? "Converted to Explorer Ship!" : "Switched to Original Sailboat!");
+    this.save();
+  }
+
   toggleBoat() {
     const p = this.getLocalPlayer();
     if (!p) return;
@@ -489,11 +504,14 @@ export class LocalSimulation {
       this.onToast("warn", `Repair the boat first (${this.state.boat.repairProgress}%).`);
       return;
     }
+    const safe = findNearestNavigableWater(this.state.boat.x, this.state.boat.z, 0.55);
+    this.state.boat.x = safe.x;
+    this.state.boat.z = safe.z;
     this.state.boat.driverId = this.localId;
     p.status = "sailing";
     p.x = this.state.boat.x;
     p.z = this.state.boat.z;
-    p.y = WATER_LEVEL + 0.6;
+    p.y = WATER_LEVEL + (BOAT_TYPES[this.state.boat.boatType]?.heightOffset || 0.55);
   }
 
   _isNearStation(player, stationType, range) {

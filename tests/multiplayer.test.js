@@ -192,6 +192,40 @@ test("ISLAND SURVIVOR — Full Authoritative Multiplayer Test Suite (10 scenario
       // Build affordable Timber Deck (costs 3 wood, starter has 3 wood)
       rA.send("build", { type: "floor", x: meA.x + 2, z: meA.z + 1, rot: 0 });
       assert.equal(await waitFor(() => rD.state.structures.size === before + 1), true);
+
+      // Boat <-> Ship conversion: server rejects if player is too far
+      assert.equal(rA.state.boat.boatType, "boat");
+      let farWarn = false;
+      rA.onMessage("toast", (m) => {
+        if (m.text && m.text.includes("near the boat")) farWarn = true;
+      });
+      rA.send("convert_boat");
+      await wait(160);
+      assert.equal(farWarn, true, "Server must reject convert_boat when player is far from vessel");
+
+      // Walk rA within range of the boat using valid steps
+      const bx = rA.state.boat.x;
+      const bz = rA.state.boat.z;
+      const startX = rA.state.players.get(rA.sessionId).x;
+      const startZ = rA.state.players.get(rA.sessionId).z;
+      const totalD = Math.hypot(bx - startX, bz - startZ);
+      const steps = Math.max(1, Math.ceil(totalD / 2.2));
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        rA.send("move", {
+          x: startX + (bx - startX) * t * 0.92,
+          y: 2.0,
+          z: startZ + (bz - startZ) * t * 0.92,
+          rot: 0,
+          action: "run",
+          seq: 50 + i,
+        });
+        await wait(180);
+      }
+      rA.send("convert_boat");
+      assert.equal(await waitFor(() => rD.state.boat.boatType === "ship"), true);
+      rA.send("convert_boat");
+      assert.equal(await waitFor(() => rB.state.boat.boatType === "boat"), true);
     });
 
     await t.test("9. Anti-cheat speed hack clamping, chat anti-spam, & share maxStack protection", async () => {

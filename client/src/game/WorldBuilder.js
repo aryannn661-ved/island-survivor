@@ -109,10 +109,10 @@ export class WorldBuilder {
     ipc.exposure = settings.exposure ?? 1.08;
     ipc.contrast = settings.contrast ?? 1.14;
 
-    // Camera FOV & view distance
+    // Camera FOV & view distance (1 km full ratio map support)
     if (camera) {
       camera.fov = ((settings.fov || 62) * Math.PI) / 180;
-      camera.maxZ = settings.viewDistance === "far" ? 650 : settings.viewDistance === "short" ? 320 : 480;
+      camera.maxZ = settings.viewDistance === "far" ? 1850 : settings.viewDistance === "short" ? 950 : 1400;
     }
 
     // Live shadows (Off / 1024 / 2048)
@@ -271,8 +271,8 @@ export class WorldBuilder {
       this.shadowGen.normalBias = 0.02;
     }
 
-    // Painted golden-hour tropical sky dome with soft cumulus cloud banks
-    this.skyDome = MeshBuilder.CreateSphere("skyDome", { diameter: 600, segments: 24 }, scene);
+    // Painted tropical sky dome sized for full 1 km × 1 km world
+    this.skyDome = MeshBuilder.CreateSphere("skyDome", { diameter: 1600, segments: 24 }, scene);
     const skyMat = new StandardMaterial("skyMat", scene);
     skyMat.backFaceCulling = false;
     skyMat.disableLighting = true;
@@ -474,8 +474,8 @@ export class WorldBuilder {
   }
 
   _createTerrain() {
-    const size = 380;
-    const segs = this.quality === "low" ? 104 : 148;
+    const size = 1000; // Full 1 km × 1 km (1000m × 1000m) tropical archipelago map
+    const segs = this.quality === "low" ? 112 : 164;
     const positions = [];
     const indices = [];
     const uvs = [];
@@ -559,11 +559,11 @@ export class WorldBuilder {
   }
 
   _createOceanAndFoam() {
-    // High-craft single-pass GLSL reef ocean matching the extended 380m terrain
-    const sub = this.quality === "low" ? 28 : 48;
-    const water = MeshBuilder.CreateGround("ocean", { width: 620, height: 620, subdivisions: sub }, this.scene);
+    // High-craft single-pass GLSL reef ocean matching the full 1 km (1000m) terrain
+    const sub = this.quality === "low" ? 32 : 56;
+    const water = MeshBuilder.CreateGround("ocean", { width: 1500, height: 1500, subdivisions: sub }, this.scene);
     water.position.y = WATER_LEVEL;
-    this.oceanMat = createOceanShaderMaterial(this.scene, this.oceanHeightMapTex, 380);
+    this.oceanMat = createOceanShaderMaterial(this.scene, this.oceanHeightMapTex, 1000);
     water.material = this.oceanMat;
     water.isPickable = false;
     this.waterMesh = water;
@@ -703,87 +703,81 @@ export class WorldBuilder {
   }
 
   _createSailboat() {
-    // Multi-part wooden raft/sailboat inspired by Photo 5!
     const root = new TransformNode("sailboat", this.scene);
-    root.position.set(DOCK_POS.x + 3, WATER_LEVEL, DOCK_POS.z - 5.2);
+    root.position.set(DOCK_POS.x + 5.5, WATER_LEVEL, DOCK_POS.z - 9.0);
     root.rotation.y = -0.65;
 
-    // Lower log pontoons
+    // 1. ORIGINAL WOODEN SAILBOAT
+    const boatGroup = new TransformNode("originalBoatGroup", this.scene);
+    boatGroup.parent = root;
+
     [-1.4, -0.7, 0, 0.7, 1.4].forEach((lx, i) => {
       const log = MeshBuilder.CreateCylinder(`raftLog_${i}`, { diameter: 0.48, height: 6.4 }, this.scene);
       log.rotation.x = Math.PI / 2;
       log.position.set(lx, 0.12, 0);
       log.material = this.materials.darkTimber;
-      log.parent = root;
+      log.parent = boatGroup;
     });
 
-    // Main plank deck
     const deck = MeshBuilder.CreateBox("raftDeck", { width: 3.5, height: 0.22, depth: 6.2 }, this.scene);
     deck.position.y = 0.44;
     deck.material = this.materials.timber;
     deck.receiveShadows = true;
-    deck.parent = root;
+    deck.parent = boatGroup;
 
-    // Rear raised helm deck (Photo 5!)
     const cabin = MeshBuilder.CreateBox("raftCabin", { width: 2.9, height: 0.85, depth: 2.0 }, this.scene);
     cabin.position.set(0, 0.92, -1.9);
     cabin.material = this.materials.darkTimber;
-    cabin.parent = root;
+    cabin.parent = boatGroup;
 
-    // Corner railing posts
     [[-1.6, 2.7], [1.6, 2.7], [-1.6, 0.2], [1.6, 0.2], [-1.5, -2.7], [1.5, -2.7]].forEach(([px, pz], i) => {
       const p = MeshBuilder.CreateCylinder(`railP_${i}`, { diameter: 0.14, height: 1.0 }, this.scene);
       p.position.set(px, 1.0, pz);
       p.material = this.materials.darkTimber;
-      p.parent = root;
+      p.parent = boatGroup;
     });
 
-    // Tall wooden mast & yardarm
     const mast = MeshBuilder.CreateCylinder("mast", { diameter: 0.22, height: 6.2 }, this.scene);
     mast.position.set(0, 3.4, 0.6);
     mast.material = this.materials.darkTimber;
-    mast.parent = root;
+    mast.parent = boatGroup;
 
     const boom = MeshBuilder.CreateCylinder("boom", { diameter: 0.12, height: 3.6 }, this.scene);
     boom.rotation.z = Math.PI / 2;
     boom.position.set(0, 5.4, 0.82);
     boom.material = this.materials.darkTimber;
-    boom.parent = root;
+    boom.parent = boatGroup;
 
-    // Billowing canvas sail with emblem
     const sail = MeshBuilder.CreatePlane("boatSail", { width: 3.3, height: 3.2 }, this.scene);
     sail.position.set(0, 3.8, 0.9);
     sail.material = this.materials.sail;
-    sail.parent = root;
+    sail.parent = boatGroup;
     this.boatSail = sail;
 
-    // Red pennant flag at mast top
-    const flag = MeshBuilder.CreateBox("mastFlag", { width: 0.06, height: 0.45, depth: 1.0 }, this.scene);
-    flag.position.set(0, 6.25, 0.15);
     const fm = new StandardMaterial("flagMat", this.scene);
     fm.diffuseColor = new Color3(0.84, 0.19, 0.15);
+    const flag = MeshBuilder.CreateBox("mastFlag", { width: 0.06, height: 0.45, depth: 1.0 }, this.scene);
+    flag.position.set(0, 6.25, 0.15);
     flag.material = fm;
-    flag.parent = root;
+    flag.parent = boatGroup;
 
-    // Stern lantern
     const sternLight = MeshBuilder.CreateSphere("boatLantern", { diameter: 0.26 }, this.scene);
     sternLight.position.set(0, 1.7, -2.85);
     sternLight.material = this.materials.flameInner;
-    sternLight.parent = root;
+    sternLight.parent = boatGroup;
 
-    // Deck supply props (crate, blue water barrel, lifebuoy ring — Photo 5!)
     const crate = MeshBuilder.CreateBox("boatCrate", { width: 0.85, height: 0.65, depth: 0.85 }, this.scene);
     crate.position.set(-0.95, 0.88, 1.55);
     crate.rotation.y = 0.22;
     crate.material = this.materials.timber;
-    crate.parent = root;
+    crate.parent = boatGroup;
 
     const barrelMat = new StandardMaterial("barrelBlueMat", this.scene);
     barrelMat.diffuseColor = new Color3(0.16, 0.44, 0.66);
     const barrel = MeshBuilder.CreateCylinder("boatBarrel", { diameter: 0.62, height: 0.85, tessellation: 10 }, this.scene);
     barrel.position.set(0.95, 0.96, 1.4);
     barrel.material = barrelMat;
-    barrel.parent = root;
+    barrel.parent = boatGroup;
 
     const buoyMat = new StandardMaterial("buoyMat", this.scene);
     buoyMat.diffuseColor = new Color3(0.92, 0.34, 0.16);
@@ -791,11 +785,88 @@ export class WorldBuilder {
     buoy.rotation.z = Math.PI / 2;
     buoy.position.set(-1.68, 1.05, -0.4);
     buoy.material = buoyMat;
-    buoy.parent = root;
+    buoy.parent = boatGroup;
+
+    // 2. CONVERTIBLE TALL EXPLORER SHIP (faster, grand double-mast vessel!)
+    const shipGroup = new TransformNode("explorerShipGroup", this.scene);
+    shipGroup.parent = root;
+    shipGroup.setEnabled(false);
+
+    const hull = MeshBuilder.CreateBox("shipHull", { width: 5.4, height: 1.85, depth: 11.4 }, this.scene);
+    hull.position.set(0, 0.45, 0);
+    hull.material = this.materials.darkTimber;
+    hull.parent = shipGroup;
+
+    const bow = MeshBuilder.CreateCylinder("shipBow", { diameterBottom: 5.2, diameterTop: 0.4, height: 3.4, tessellation: 6 }, this.scene);
+    bow.rotation.x = Math.PI / 2;
+    bow.rotation.y = Math.PI / 6;
+    bow.position.set(0, 0.55, 7.0);
+    bow.scaling.set(0.96, 1.0, 0.55);
+    bow.material = this.materials.darkTimber;
+    bow.parent = shipGroup;
+
+    const bowsprit = MeshBuilder.CreateCylinder("shipBowsprit", { diameterBottom: 0.34, diameterTop: 0.16, height: 4.4 }, this.scene);
+    bowsprit.rotation.x = Math.PI / 2 - 0.25;
+    bowsprit.position.set(0, 2.05, 8.2);
+    bowsprit.material = this.materials.timber;
+    bowsprit.parent = shipGroup;
+
+    const shipDeck = MeshBuilder.CreateBox("shipDeck", { width: 5.0, height: 0.22, depth: 10.6 }, this.scene);
+    shipDeck.position.set(0, 1.42, -0.1);
+    shipDeck.material = this.materials.timber;
+    shipDeck.receiveShadows = true;
+    shipDeck.parent = shipGroup;
+
+    // Raised captain's quarterdeck & cabin
+    const shipCabin = MeshBuilder.CreateBox("shipCabin", { width: 4.8, height: 1.9, depth: 3.4 }, this.scene);
+    shipCabin.position.set(0, 2.35, -3.7);
+    shipCabin.material = this.materials.darkTimber;
+    shipCabin.parent = shipGroup;
+
+    const helm = MeshBuilder.CreateTorus("shipHelm", { diameter: 0.9, thickness: 0.12, tessellation: 12 }, this.scene);
+    helm.position.set(0, 3.65, -2.0);
+    helm.material = this.materials.timber;
+    helm.parent = shipGroup;
+
+    // Double tall masts & billowing sails
+    const shipSails = [];
+    [{ z: 2.0, h: 10.2, w: 5.4, sh: 4.6, sy: 6.4 }, { z: -1.6, h: 8.6, w: 4.6, sh: 3.9, sy: 5.6 }].forEach((m, idx) => {
+      const mPole = MeshBuilder.CreateCylinder(`shipMast_${idx}`, { diameter: 0.3, height: m.h }, this.scene);
+      mPole.position.set(0, m.h * 0.5 + 1.0, m.z);
+      mPole.material = this.materials.darkTimber;
+      mPole.parent = shipGroup;
+      const yard = MeshBuilder.CreateCylinder(`shipYard_${idx}`, { diameter: 0.16, height: m.w + 0.6 }, this.scene);
+      yard.rotation.z = Math.PI / 2;
+      yard.position.set(0, m.sy + m.sh * 0.52, m.z + 0.2);
+      yard.material = this.materials.darkTimber;
+      yard.parent = shipGroup;
+      const sPlane = MeshBuilder.CreatePlane(`shipSail_${idx}`, { width: m.w, height: m.sh }, this.scene);
+      sPlane.position.set(0, m.sy, m.z + 0.32);
+      sPlane.material = this.materials.sail;
+      sPlane.parent = shipGroup;
+      shipSails.push(sPlane);
+      const sFlag = MeshBuilder.CreateBox(`shipFlag_${idx}`, { width: 0.08, height: 0.55, depth: 1.5 }, this.scene);
+      sFlag.position.set(0, m.h + 0.9, m.z - 0.6);
+      sFlag.material = fm;
+      sFlag.parent = shipGroup;
+    });
+
+    // Side lanterns & deck barrels
+    [-2.4, 2.4].forEach((lx, i) => {
+      const l = MeshBuilder.CreateSphere(`shipLantern_${i}`, { diameter: 0.38 }, this.scene);
+      l.position.set(lx, 3.55, -5.2);
+      l.material = this.materials.flameInner;
+      l.parent = shipGroup;
+    });
+
+    this.boatGroup = boatGroup;
+    this.shipGroup = shipGroup;
+    this.shipSails = shipSails;
 
     this._addShadowCaster(deck);
     this._addShadowCaster(mast);
     this._addShadowCaster(crate);
+    this._addShadowCaster(shipDeck);
 
     this.boatRoot = root;
   }
@@ -1449,19 +1520,30 @@ export class WorldBuilder {
       this.lighthouseBeam.rotation.y += dt * 0.52;
     }
 
-    // Sync sailboat position with gentle wave bobbing
+    // Sync sailboat / Explorer Ship position with gentle wave bobbing
     if (this.boatRoot && boatState) {
+      const isShip = boatState.boatType === "ship";
+      if (this.boatGroup) this.boatGroup.setEnabled(!isShip);
+      if (this.shipGroup) this.shipGroup.setEnabled(isShip);
+
       this.boatRoot.position.x = boatState.x;
       this.boatRoot.position.z = boatState.z;
-      this.boatRoot.position.y = WATER_LEVEL + Math.sin(timeSec * 1.9) * 0.1;
+      this.boatRoot.position.y = WATER_LEVEL + Math.sin(timeSec * (isShip ? 1.3 : 1.9)) * (isShip ? 0.14 : 0.1);
       this.boatRoot.rotation.y = boatState.rot;
-      this.boatRoot.rotation.z = Math.sin(timeSec * 1.4) * 0.03;
-      if (this.boatSail) {
+      this.boatRoot.rotation.z = Math.sin(timeSec * 1.4) * (isShip ? 0.022 : 0.03);
+      if (this.boatSail && !isShip) {
         const repairFrac = boatState.repaired ? 1.0 : Math.max(0.22, (boatState.repairProgress || 0) / 100);
         this.boatSail.isVisible = true;
         this.boatSail.scaling.y = 0.28 + repairFrac * 0.72;
         this.boatSail.scaling.z = 1.0 + Math.sin(timeSec * 2.2) * (boatState.repaired ? 0.08 : 0.03);
         this.boatSail.position.y = boatState.repaired ? 3.8 : 4.2 + (1 - repairFrac) * 0.75;
+      }
+      if (this.shipSails && isShip) {
+        const repairFrac = boatState.repaired ? 1.0 : Math.max(0.35, (boatState.repairProgress || 0) / 100);
+        this.shipSails.forEach((s, i) => {
+          s.scaling.y = 0.35 + repairFrac * 0.65;
+          s.scaling.z = 1.0 + Math.sin(timeSec * 2.0 + i) * 0.07;
+        });
       }
     }
 

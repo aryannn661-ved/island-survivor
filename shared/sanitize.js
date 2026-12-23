@@ -68,7 +68,7 @@ export function normalizeRoomCode(raw) {
     .slice(0, 8);
 }
 
-export function isValidCoord(v, limit = 160) {
+export function isValidCoord(v, limit = 520) {
   return typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= limit;
 }
 

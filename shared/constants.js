@@ -3,20 +3,29 @@
 
 export const GAME_TITLE = "ISLAND SURVIVOR";
 export const DEVELOPER_NAME = "VEDANSHHH GAMES";
-export const WORLD_RADIUS = 195;
+export const WORLD_RADIUS = 500; // Full 1 km × 1 km (1000m × 1000m) map
+export const MAP_SIZE_METERS = 1000;
 export const WATER_LEVEL = 0;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 export const TARGET_PLAYERS = 4;
 
-// Island geometry centers (extended tropical archipelago)
-export const MAIN_ISLAND = { x: 0, z: 0, r: 72 };
-export const SPIT_ISLAND = { x: 48, z: 38, r: 28 };
-export const LIGHTHOUSE_ISLAND = { x: -78, z: -84, r: 24 };
+// Island geometry centers across the 1 km × 1 km archipelago
+export const MAIN_ISLAND = { x: 0, z: 0, r: 88 };
+export const SPIT_ISLAND = { x: 64, z: 48, r: 34 };
+export const LIGHTHOUSE_ISLAND = { x: -96, z: -102, r: 28 };
+export const ATOLL_ISLAND = { x: 220, z: -260, r: 68 };
+export const CORAL_PEAK_ISLAND = { x: -290, z: 180, r: 74 };
 export const CAVE_CENTER = { x: -24, z: 18 };
 export const DOCK_POS = { x: 19.5, z: -19.5 };
 export const SPRING_POS = { x: 4, z: 16 };
 export const CAMP_CENTER = { x: 6, z: -8 };
+
+// Vessel types: original wooden boat can be converted/upgraded into the tall Explorer Ship!
+export const BOAT_TYPES = {
+  boat: { id: "boat", name: "Original Sailboat", speed: 14.0, heightOffset: 0.55 },
+  ship: { id: "ship", name: "Explorer Ship", speed: 21.5, heightOffset: 1.05 },
+};
 
 // Movement & anti-cheat bounds
 export const PHYSICS = {
@@ -221,7 +230,7 @@ export function getTerrainHeight(x, z) {
   const rSpit = Math.max(0, 1 - distSpit / (SPIT_ISLAND.r + Math.sin(x * 0.08) * 3));
   const hSpit = Math.pow(rSpit, 1.3) * 5.2 - 2.2;
 
-  // Outer Lighthouse Island (photo-5 dramatic island in the distance!)
+  // Outer Lighthouse Island
   const lx = x - LIGHTHOUSE_ISLAND.x;
   const lz = z - LIGHTHOUSE_ISLAND.z;
   const distLight = Math.sqrt(lx * lx + lz * lz);
@@ -230,8 +239,26 @@ export function getTerrainHeight(x, z) {
   const rLight = Math.max(0, 1 - distLight / (LIGHTHOUSE_ISLAND.r + lLobe));
   const hLight = Math.pow(rLight, 1.55) * 10.6 - 2.3;
 
+  // Far NE Emerald Atoll Island (1 km map exploration destination!)
+  const ax = x - ATOLL_ISLAND.x;
+  const az = z - ATOLL_ISLAND.z;
+  const distAtoll = Math.sqrt(ax * ax + az * az);
+  const aAng = Math.atan2(az, ax);
+  const aLobe = Math.sin(aAng * 2.0 + 1.1) * 7.5 + Math.cos(aAng * 3.0) * 4.0;
+  const rAtoll = Math.max(0, 1 - distAtoll / (ATOLL_ISLAND.r + aLobe));
+  const hAtoll = Math.pow(rAtoll, 1.35) * (10.5 + n * 4.2) - 2.4;
+
+  // Far SW Coral Peak Island (1 km map exploration destination!)
+  const px = x - CORAL_PEAK_ISLAND.x;
+  const pz = z - CORAL_PEAK_ISLAND.z;
+  const distPeak = Math.sqrt(px * px + pz * pz);
+  const pAng = Math.atan2(pz, px);
+  const pLobe = Math.sin(pAng * 3.0 - 0.6) * 8.0 + Math.cos(pAng * 2.0 + 0.4) * 5.0;
+  const rPeak = Math.max(0, 1 - distPeak / (CORAL_PEAK_ISLAND.r + pLobe));
+  const hPeak = Math.pow(rPeak, 1.3) * (14.5 + n * 5.5) - 2.6;
+
   // Combine islands smoothly with seabed floor
-  let h = Math.max(hMain, hSpit, hLight);
+  let h = Math.max(hMain, hSpit, hLight, hAtoll, hPeak);
   h += detail * Math.max(0, Math.min(1, (h + 1) * 0.25));
 
   // Clamp deep seabed
@@ -239,7 +266,120 @@ export function getTerrainHeight(x, z) {
   return h;
 }
 
-// Spawn points evenly spaced on the sunny south-east beach near camp (like photo-2!)
+// Solid static colliders (sea-stack cliffs, coastal rocks, cave arch pillars, lighthouse tower)
+// Shared identically between client prediction and server physics so players NEVER walk inside rocks!
+export const STATIC_COLLIDERS = [
+  // Sea-stack cliffs
+  { x: 46, z: 16, r: 4.1 },
+  { x: -34, z: 12, r: 5.5 },
+  { x: -16, z: 32, r: 6.4 },
+  { x: -40, z: 24, r: 5.2 },
+  { x: 38, z: -26, r: 2.8 },
+  { x: 18, z: 42, r: 3.6 },
+  // Cave arch rock pillars (keeps cavern entrance open while blocking rock interiors)
+  { x: CAVE_CENTER.x - 4.8, z: CAVE_CENTER.z, r: 2.8 },
+  { x: CAVE_CENTER.x + 4.8, z: CAVE_CENTER.z, r: 2.8 },
+  { x: CAVE_CENTER.x - 2.2, z: CAVE_CENTER.z + 5.2, r: 2.5 },
+  { x: CAVE_CENTER.x + 2.2, z: CAVE_CENTER.z + 5.2, r: 2.5 },
+  // Lighthouse tower solid base
+  { x: LIGHTHOUSE_ISLAND.x, z: LIGHTHOUSE_ISLAND.z, r: 3.2 },
+  // Large coastal boulders
+  { x: 26, z: -42, r: 1.8 },
+  { x: 18, z: -50, r: 1.9 },
+  { x: -42, z: 32, r: 2.0 },
+  { x: -50, z: 20, r: 1.8 },
+  { x: 58, z: 12, r: 1.9 },
+  { x: 48, z: -18, r: 1.7 },
+  { x: 34, z: 48, r: 1.8 },
+  { x: -16, z: -48, r: 1.9 },
+  { x: -48, z: -42, r: 1.8 },
+  { x: 62, z: 38, r: 1.9 },
+  { x: 2, z: -52, r: 1.8 },
+  { x: 42, z: -32, r: 1.7 },
+  { x: -28, z: -28, r: 1.9 },
+  { x: 22, z: 38, r: 1.8 },
+  { x: -12, z: 46, r: 1.9 },
+  { x: 52, z: 24, r: 1.8 },
+  { x: 38, z: -22, r: 1.7 },
+  { x: -34, z: 44, r: 1.9 },
+];
+
+// Push entity smoothly out of rocks, boulders, iron veins, crystals, and cliff stacks
+export function resolveEntityCollisions(x, z, entityRadius = 0.55, state = null, isBoat = false) {
+  let outX = x;
+  let outZ = z;
+  let hit = false;
+
+  // 1. Static rock/cliff/cave/lighthouse colliders
+  for (let i = 0; i < STATIC_COLLIDERS.length; i++) {
+    const c = STATIC_COLLIDERS[i];
+    const minD = c.r + entityRadius;
+    const dx = outX - c.x;
+    const dz = outZ - c.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < minD * minD) {
+      hit = true;
+      const d = Math.sqrt(d2);
+      if (d > 0.0001) {
+        outX = c.x + (dx / d) * minD;
+        outZ = c.z + (dz / d) * minD;
+      } else {
+        outX = c.x + minD;
+      }
+    }
+  }
+
+  // 2. Dynamic solid resource nodes (rocks, iron veins, crystals, palm trunks)
+  if (!isBoat && state?.nodes) {
+    state.nodes.forEach((n) => {
+      if (n.depleted) return;
+      let nodeR = 0;
+      if (n.type === "rock") nodeR = 1.25 * (n.scale || 1);
+      else if (n.type === "iron_ore") nodeR = 1.05 * (n.scale || 1);
+      else if (n.type === "crystal") nodeR = 0.85 * (n.scale || 1);
+      else if (n.type === "palm") nodeR = 0.42 * (n.scale || 1);
+      if (nodeR <= 0) return;
+      const minD = nodeR + entityRadius;
+      const dx = outX - n.x;
+      const dz = outZ - n.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < minD * minD) {
+        hit = true;
+        const d = Math.sqrt(d2);
+        if (d > 0.0001) {
+          outX = n.x + (dx / d) * minD;
+          outZ = n.z + (dz / d) * minD;
+        } else {
+          outX = n.x + minD;
+        }
+      }
+    });
+  }
+
+  return {
+    x: Math.max(-WORLD_RADIUS + 6, Math.min(WORLD_RADIUS - 6, outX)),
+    z: Math.max(-WORLD_RADIUS + 6, Math.min(WORLD_RADIUS - 6, outZ)),
+    hit,
+  };
+}
+
+// Find the closest deep navigable water spot so boats/ships NEVER get stuck on shore or dock!
+export function findNearestNavigableWater(x, z, minDepth = 0.45) {
+  if (getTerrainHeight(x, z) < WATER_LEVEL - minDepth) return { x, z };
+  for (let r = 2; r <= 32; r += 2) {
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const tx = x + Math.cos(a) * r;
+      const tz = z + Math.sin(a) * r;
+      if (getTerrainHeight(tx, tz) < WATER_LEVEL - minDepth) {
+        return { x: Number(tx.toFixed(2)), z: Number(tz.toFixed(2)) };
+      }
+    }
+  }
+  return { x: DOCK_POS.x + 8, z: DOCK_POS.z - 12 };
+}
+
+// Spawn points evenly spaced on the sunny south-east beach near camp
 export function getSpawnPoint(index = 0) {
   const angle = -Math.PI * 0.35 + (index % 8) * 0.42;
   const radius = 3.2 + (index % 2) * 1.4;

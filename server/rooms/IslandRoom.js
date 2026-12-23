@@ -12,11 +12,13 @@ import {
 import {
   AVATARS,
   BOAT_MAX_REPAIR,
+  BOAT_TYPES,
   CHAT_BURST_MAX,
   CHAT_BURST_WINDOW_MS,
   CHAT_MAX_LEN,
   CHAT_MIN_INTERVAL_MS,
   DAY_CYCLE_SECONDS,
+  findNearestNavigableWater,
   getSpawnPoint,
   getTerrainHeight,
   ITEMS,
@@ -28,6 +30,7 @@ import {
   PHYSICS,
   RECIPES,
   RECONNECT_TIMEOUT_SECONDS,
+  resolveEntityCollisions,
   SNAPSHOT_INTERVAL_MS,
   STRUCTURES,
   WATER_LEVEL,
@@ -199,13 +202,19 @@ export class IslandRoom extends Room {
     this.lighthouseVisited = Boolean(snap.lighthouseVisited);
 
     if (snap.boat) {
+      const safeBoat = findNearestNavigableWater(
+        Number(snap.boat.x) || this.state.boat.x,
+        Number(snap.boat.z) || this.state.boat.z,
+        0.5
+      );
       Object.assign(this.state.boat, {
-        x: Number(snap.boat.x) || this.state.boat.x,
+        x: safeBoat.x,
         y: Number(snap.boat.y) || WATER_LEVEL,
-        z: Number(snap.boat.z) || this.state.boat.z,
+        z: safeBoat.z,
         rot: Number(snap.boat.rot) || 0,
         repairProgress: clamp(Number(snap.boat.repairProgress) || 0, 0, 100),
         repaired: Boolean(snap.boat.repaired),
+        boatType: snap.boat.boatType === "ship" ? "ship" : "boat",
         driverId: "",
       });
     }
@@ -307,6 +316,7 @@ export class IslandRoom extends Room {
         rot: this.state.boat.rot,
         repairProgress: this.state.boat.repairProgress,
         repaired: this.state.boat.repaired,
+        boatType: this.state.boat.boatType || "boat",
       },
       structures,
       depletedNodes,
@@ -656,11 +666,11 @@ export class IslandRoom extends Room {
 
       const maxAllowedSpeed =
         p.status === "sailing"
-          ? PHYSICS.BOAT_SPEED
+          ? (BOAT_TYPES[this.state.boat.boatType]?.speed || BOAT_TYPES.ship.speed)
           : PHYSICS.SPRINT_SPEED;
       const maxDist = Math.min(
-        PHYSICS.SERVER_MAX_TELEPORT_DIST,
-        maxAllowedSpeed * PHYSICS.SERVER_MAX_SPEED_MARGIN * dt + 1.2
+        PHYSICS.SERVER_MAX_TELEPORT_DIST + (p.status === "sailing" ? 6 : 0),
+        maxAllowedSpeed * PHYSICS.SERVER_MAX_SPEED_MARGIN * dt + 1.4
       );
 
       if (dist > maxDist) {
@@ -670,15 +680,31 @@ export class IslandRoom extends Room {
         p.z = Number((p.z + dz * ratio).toFixed(3));
         client.send("reconcile", { x: p.x, y: p.y, z: p.z, seq: Number(msg.seq) || 0 });
       } else {
-        p.x = Number(clamp(msg.x, -WORLD_RADIUS + 4, WORLD_RADIUS - 4).toFixed(3));
-        p.z = Number(clamp(msg.z, -WORLD_RADIUS + 4, WORLD_RADIUS - 4).toFixed(3));
+        p.x = Number(clamp(msg.x, -WORLD_RADIUS + 6, WORLD_RADIUS - 6).toFixed(3));
+        p.z = Number(clamp(msg.z, -WORLD_RADIUS + 6, WORLD_RADIUS - 6).toFixed(3));
       }
+
+      // Server-side solid rock/cliff/cave/lighthouse collision check (never walk inside rocks!)
+      const isBoat = p.status === "sailing";
+      const resolved = resolveEntityCollisions(p.x, p.z, isBoat ? 2.4 : 0.52, this.state, isBoat);
+      p.x = Number(resolved.x.toFixed(3));
+      p.z = Number(resolved.z.toFixed(3));
 
       // Ground/water height authoritative validation
       const groundH = getTerrainHeight(p.x, p.z);
-      const minY = Math.max(WATER_LEVEL - 0.35, groundH);
-      const reqY = Number.isFinite(msg.y) ? msg.y : minY;
-      p.y = Number(clamp(reqY, minY, minY + 4.8).toFixed(3));
+      if (isBoat) {
+        if (groundH >= WATER_LEVEL - 0.15) {
+          const safe = findNearestNavigableWater(p.x, p.z, 0.45);
+          p.x = safe.x;
+          p.z = safe.z;
+          client.send("reconcile", { x: p.x, y: WATER_LEVEL + (BOAT_TYPES[this.state.boat.boatType]?.heightOffset || 0.55), z: p.z, seq: Number(msg.seq) || 0 });
+        }
+        p.y = Number((WATER_LEVEL + (BOAT_TYPES[this.state.boat.boatType]?.heightOffset || 0.55)).toFixed(3));
+      } else {
+        const minY = Math.max(WATER_LEVEL - 0.35, groundH);
+        const reqY = Number.isFinite(msg.y) ? msg.y : minY;
+        p.y = Number(clamp(reqY, minY, minY + 4.8).toFixed(3));
+      }
       p.rot = Number.isFinite(msg.rot) ? msg.rot : p.rot;
       p.vy = Number.isFinite(msg.vy) ? clamp(msg.vy, -25, 16) : 0;
 
@@ -1031,7 +1057,25 @@ export class IslandRoom extends Room {
       this._persistSnapshot();
     });
 
-    // Board / disembark sailboat
+    // Convert vessel between Original Sailboat and tall Explorer Ship!
+    this.onMessage("convert_boat", (client) => {
+      const p = this.state.players.get(client.sessionId);
+      if (!p || p.status === "downed" || !this.rateLimiter.allow(client.sessionId, "boat_conv", 4, 2000)) return;
+      if (Math.hypot(p.x - this.state.boat.x, p.z - this.state.boat.z) > 10.5) {
+        client.send("toast", { kind: "warn", text: "Stand near the boat to convert it." });
+        return;
+      }
+      const next = this.state.boat.boatType === "ship" ? "boat" : "ship";
+      this.state.boat.boatType = next;
+      const safe = findNearestNavigableWater(this.state.boat.x, this.state.boat.z, 0.55);
+      this.state.boat.x = safe.x;
+      this.state.boat.z = safe.z;
+      this._pushSystemChat(`${p.name} converted the vessel into the ${BOAT_TYPES[next].name}!`);
+      client.send("toast", { kind: "ok", text: `Converted to ${BOAT_TYPES[next].name}!` });
+      this._persistSnapshot();
+    });
+
+    // Board / disembark sailboat or ship
     this.onMessage("toggle_boat", (client) => {
       const p = this.state.players.get(client.sessionId);
       if (!p || p.status === "downed") return;
@@ -1049,13 +1093,16 @@ export class IslandRoom extends Room {
         client.send("toast", { kind: "warn", text: "Another survivor is steering the boat." });
         return;
       }
-      if (Math.hypot(p.x - this.state.boat.x, p.z - this.state.boat.z) > 7.5) return;
+      if (Math.hypot(p.x - this.state.boat.x, p.z - this.state.boat.z) > 8.5) return;
+      const safe = findNearestNavigableWater(this.state.boat.x, this.state.boat.z, 0.55);
+      this.state.boat.x = safe.x;
+      this.state.boat.z = safe.z;
       this.state.boat.driverId = client.sessionId;
       p.status = "sailing";
       p.action = "sail";
       p.x = this.state.boat.x;
       p.z = this.state.boat.z;
-      p.y = WATER_LEVEL + 0.6;
+      p.y = WATER_LEVEL + (BOAT_TYPES[this.state.boat.boatType]?.heightOffset || 0.55);
     });
 
     // Revive downed teammate

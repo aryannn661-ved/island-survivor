@@ -5,12 +5,15 @@ import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import {
+  BOAT_TYPES,
   CAMP_CENTER,
+  findNearestNavigableWater,
   getSpawnPoint,
   getTerrainHeight,
   ITEMS,
   NODE_TYPES,
   PHYSICS,
+  resolveEntityCollisions,
   STRUCTURES,
   WATER_LEVEL,
   WORLD_RADIUS,
@@ -357,7 +360,10 @@ export class GameController {
       }
       rig.setProfile(p.name, p.avatar);
       rig.setStatus(p.status, p.health, isLocal ? this.equipped : p.equipped);
-      rig.root.setEnabled(p.connected !== false);
+      const shouldEnablePlayer = p.connected !== false;
+      if (rig.root.isEnabled(false) !== shouldEnablePlayer) {
+        rig.root.setEnabled(shouldEnablePlayer);
+      }
 
       if (!isLocal) {
         this.remoteTargets.set(sid, {
@@ -381,7 +387,10 @@ export class GameController {
       rig = new WildlifeRig(this.scene, w);
       this.wildlifeRigs.set(w.id, rig);
     }
-    rig.root.setEnabled(Boolean(w.alive));
+    const shouldEnable = Boolean(w.alive);
+    if (rig.root.isEnabled(false) !== shouldEnable) {
+      rig.root.setEnabled(shouldEnable);
+    }
     rig.target = { x: w.x, y: w.y, z: w.z, rot: w.rot };
   }
 
@@ -483,6 +492,17 @@ export class GameController {
     if (this.blockedPlayers.has(sid)) this.blockedPlayers.delete(sid);
     else this.blockedPlayers.add(sid);
     return this.blockedPlayers.has(sid);
+  }
+
+  convertBoat() {
+    this.sound.unlock();
+    if (this.mode === "solo" && this.localSim) {
+      this.localSim.convertBoat();
+      this.sound.playBuild();
+    } else if (this.mode === "multi") {
+      this.net.send("convert_boat");
+      this.sound.playBuild();
+    }
   }
 
   triggerInteract() {
@@ -683,8 +703,10 @@ export class GameController {
       const moveDirZ = forwardZ * input.z + rightZ * input.x;
       const moveLen = Math.hypot(moveDirX, moveDirZ);
 
+      const boatType = state?.boat?.boatType === "ship" ? "ship" : "boat";
+      const vessel = BOAT_TYPES[boatType];
       const speed = isSailing
-        ? PHYSICS.BOAT_SPEED
+        ? vessel.speed
         : inWater
           ? PHYSICS.SWIM_SPEED
           : input.sprint
@@ -692,21 +714,40 @@ export class GameController {
             : PHYSICS.WALK_SPEED;
 
       if (moveLen > 0.05) {
-        const nx = this.localPos.x + (moveDirX / moveLen) * speed * dt;
-        const nz = this.localPos.z + (moveDirZ / moveLen) * speed * dt;
-        const nextGround = getTerrainHeight(nx, nz);
+        const dxStep = (moveDirX / moveLen) * speed * dt;
+        const dzStep = (moveDirZ / moveLen) * speed * dt;
+        let nx = clamp(this.localPos.x + dxStep, -WORLD_RADIUS + 6, WORLD_RADIUS - 6);
+        let nz = clamp(this.localPos.z + dzStep, -WORLD_RADIUS + 6, WORLD_RADIUS - 6);
 
-        // Keep boat in navigable ocean water; allow players on land + water
-        const canMove = !isSailing || nextGround < WATER_LEVEL - 0.25;
-        if (canMove) {
-          this.localPos.x = clamp(nx, -WORLD_RADIUS + 6, WORLD_RADIUS - 6);
-          this.localPos.z = clamp(nz, -WORLD_RADIUS + 6, WORLD_RADIUS - 6);
+        if (isSailing) {
+          // Smooth shoreline sliding so Boat/Ship NEVER gets stuck on coasts!
+          const curH = getTerrainHeight(this.localPos.x, this.localPos.z);
+          if (curH >= WATER_LEVEL - 0.15) {
+            const safe = findNearestNavigableWater(this.localPos.x, this.localPos.z, 0.45);
+            nx = safe.x;
+            nz = safe.z;
+          } else if (getTerrainHeight(nx, nz) >= WATER_LEVEL - 0.25) {
+            if (getTerrainHeight(nx, this.localPos.z) < WATER_LEVEL - 0.25) {
+              nz = this.localPos.z;
+            } else if (getTerrainHeight(this.localPos.x, nz) < WATER_LEVEL - 0.25) {
+              nx = this.localPos.x;
+            } else {
+              nx = this.localPos.x;
+              nz = this.localPos.z;
+            }
+          }
         }
+
+        // Solid rock / cliff / cave pillar / boulder / palm trunk collision resolution
+        const res = resolveEntityCollisions(nx, nz, isSailing ? (boatType === "ship" ? 3.2 : 2.1) : 0.52, state, isSailing);
+        this.localPos.x = res.x;
+        this.localPos.z = res.z;
+
         const targetRot = Math.atan2(moveDirX, moveDirZ);
         let diff = targetRot - this.localPos.rot;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.localPos.rot += diff * Math.min(1, dt * 12);
+        this.localPos.rot += diff * Math.min(1, dt * (isSailing ? 7 : 12));
 
         action = isSailing ? "sail" : inWater ? "swim" : input.sprint ? "run" : "walk";
       } else {
@@ -714,7 +755,7 @@ export class GameController {
       }
 
       // Gravity & jump physics
-      const floorY = isSailing ? WATER_LEVEL + 0.55 : Math.max(WATER_LEVEL - 0.2, getTerrainHeight(this.localPos.x, this.localPos.z));
+      const floorY = isSailing ? WATER_LEVEL + vessel.heightOffset : Math.max(WATER_LEVEL - 0.2, getTerrainHeight(this.localPos.x, this.localPos.z));
       if (!isSailing && this.grounded && this.controls.consumeJump()) {
         this.localPos.vy = PHYSICS.JUMP_VELOCITY;
         this.grounded = false;
@@ -897,6 +938,7 @@ export class GameController {
         x: state.boat.x, z: state.boat.z,
         repairProgress: state.boat.repairProgress,
         repaired: state.boat.repaired,
+        boatType: state.boat.boatType || "boat",
       } : null,
       ping: this.net?.ping || 0,
       buildType: this.buildType,
