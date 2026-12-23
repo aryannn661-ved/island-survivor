@@ -19,6 +19,7 @@ import { ParticleSystem } from "@babylonjs/core/Particles/particleSystem.js";
 import "@babylonjs/core/Particles/particleSystemComponent.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture.js";
+import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration.js";
 import {
   CAVE_CENTER,
   DOCK_POS,
@@ -31,16 +32,22 @@ import {
 } from "@shared/constants.js";
 import {
   createBananaLeafTexture,
+  createBeachGrassTexture,
+  createEmberBedTexture,
+  createFlameBillboardTexture,
+  createForestCanopyTexture,
+  createGoldenSkyTexture,
+  createIslandTerrainMaps,
   createPalmBarkTexture,
   createPalmFrondTexture,
   createRadialGlowTexture,
   createRockTexture,
   createSailTexture,
-  createSandDetailTexture,
   createSandstoneTexture,
+  createStratifiedCliffTexture,
   createTimberTexture,
-  createWaterBumpTexture,
 } from "./ProceduralTextures.js";
+import { createOceanShaderMaterial } from "./OceanShader.js";
 
 export class WorldBuilder {
   constructor(scene, quality = "medium") {
@@ -51,7 +58,8 @@ export class WorldBuilder {
     this.structureMeshes = new Map();
     this.campLights = [];
     this.flames = [];
-    this.waterTex = null;
+    this.oceanMat = null;
+    this.oceanHeightMapTex = null;
     this.sunLight = null;
     this.hemiLight = null;
     this.shadowGen = null;
@@ -60,12 +68,13 @@ export class WorldBuilder {
     this.lighthouseBeam = null;
     this.starSystem = null;
     this.rainSystem = null;
-    this.clouds = [];
     this.skyDome = null;
     this.sunDisc = null;
+    this.sunHalo = null;
     this.moonDisc = null;
     this.buildGhost = null;
     this.sparkTex = null;
+    this.smokeTex = null;
   }
 
   buildBaseWorld() {
@@ -73,11 +82,12 @@ export class WorldBuilder {
     this._createMaterials();
     this._createTerrain();
     this._createOceanAndFoam();
+    this._createDramaticLandmarks();
     this._createCaveLandmark();
     this._createDock();
     this._createSailboat();
     this._createLighthouse();
-    this._createCloudsAndGrass();
+    this._createForestAndGrass();
     this._createRainSystem();
     this._createBuildGhost();
   }
@@ -97,59 +107,84 @@ export class WorldBuilder {
     return tex;
   }
 
+  _createSmokeTexture() {
+    const tex = new DynamicTexture("smokeTex", { width: 64, height: 64 }, this.scene, false);
+    const ctx = tex.getContext();
+    const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, "rgba(215,208,198,0.52)");
+    grad.addColorStop(0.55, "rgba(170,165,158,0.22)");
+    grad.addColorStop(1, "rgba(120,120,120,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+    tex.hasAlpha = true;
+    tex.update();
+    return tex;
+  }
+
   _createLightingAndSky() {
     const scene = this.scene;
-    scene.clearColor = new Color4(0.56, 0.78, 0.9, 1);
-    scene.fogMode = 2; // EXP2 atmospheric haze (Photo 1 & 3!)
-    scene.fogDensity = 0.0042;
-    scene.fogColor = new Color3(0.76, 0.86, 0.9);
+    // Cinematic ACES Filmic tone mapping (lightweight on mobile, huge photorealism boost!)
+    scene.imageProcessingConfiguration.toneMappingEnabled = true;
+    scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+    scene.imageProcessingConfiguration.exposure = 1.08;
+    scene.imageProcessingConfiguration.contrast = 1.12;
 
+    scene.clearColor = new Color4(0.84, 0.85, 0.82, 1);
+    scene.fogMode = 2; // EXP2 golden atmospheric mist (Photo 1 & 3!)
+    scene.fogDensity = 0.0044;
+    scene.fogColor = new Color3(0.84, 0.83, 0.77);
+
+    // Soft sky-bounce hemisphere lighting (no harsh black shadows!)
     this.hemiLight = new HemisphericLight("hemi", new Vector3(0.15, 1, 0.1), scene);
-    this.hemiLight.intensity = 0.95;
-    this.hemiLight.diffuse = new Color3(0.95, 0.97, 1.0);
-    this.hemiLight.groundColor = new Color3(0.32, 0.42, 0.45);
+    this.hemiLight.intensity = 0.92;
+    this.hemiLight.diffuse = new Color3(0.86, 0.91, 0.96);
+    this.hemiLight.groundColor = new Color3(0.36, 0.34, 0.28);
 
-    this.sunLight = new DirectionalLight("sun", new Vector3(-0.62, -0.78, 0.45), scene);
-    this.sunLight.position = new Vector3(58, 72, -44);
-    this.sunLight.intensity = 1.65;
-    this.sunLight.diffuse = new Color3(1.0, 0.94, 0.82);
-    this.sunLight.specular = new Color3(1.0, 0.96, 0.88);
+    // Warm golden-hour directional sunlight (Photo 1, 3, 5!)
+    this.sunLight = new DirectionalLight("sun", new Vector3(-0.72, -0.52, 0.45), scene);
+    this.sunLight.position = new Vector3(68, 52, -46);
+    this.sunLight.intensity = 1.85;
+    this.sunLight.diffuse = new Color3(1.0, 0.91, 0.74);
+    this.sunLight.specular = new Color3(1.0, 0.92, 0.76);
 
     if (this.quality !== "low") {
       const mapSize = this.quality === "high" ? 2048 : 1024;
       this.shadowGen = new ShadowGenerator(mapSize, this.sunLight);
       this.shadowGen.useBlurExponentialShadowMap = true;
-      this.shadowGen.blurKernel = 12;
-      this.shadowGen.bias = 0.0015;
+      this.shadowGen.blurKernel = 14;
+      this.shadowGen.bias = 0.0012;
+      this.shadowGen.normalBias = 0.02;
     }
 
-    // Sky dome gradient
-    this.skyDome = MeshBuilder.CreateSphere("skyDome", { diameter: 360, segments: 20 }, scene);
+    // Painted golden-hour tropical sky dome with soft cumulus cloud banks
+    this.skyDome = MeshBuilder.CreateSphere("skyDome", { diameter: 420, segments: 24 }, scene);
     const skyMat = new StandardMaterial("skyMat", scene);
     skyMat.backFaceCulling = false;
     skyMat.disableLighting = true;
-    const skyTex = new DynamicTexture("skyTex", { width: 64, height: 256 }, scene, false);
-    const ctx = skyTex.getContext();
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0.0, "#1d5fa0");
-    grad.addColorStop(0.36, "#4f9ad1");
-    grad.addColorStop(0.55, "#a9d6ec");
-    grad.addColorStop(0.68, "#e6efe8");
-    grad.addColorStop(1.0, "#1f6174");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 256);
-    skyTex.update();
-    skyMat.emissiveTexture = skyTex;
+    skyMat.fogEnabled = false;
+    skyMat.emissiveColor = Color3.Black();
+    skyMat.emissiveTexture = createGoldenSkyTexture(scene);
     this.skyDome.material = skyMat;
     this.skyDome.isPickable = false;
 
-    // Sun & Moon discs
+    // Bright warm sun disc + soft atmospheric scattering halo (Photo 1!)
     this.sunDisc = MeshBuilder.CreateSphere("sunDisc", { diameter: 14, segments: 12 }, scene);
     const sunMat = new StandardMaterial("sunMat", scene);
     sunMat.disableLighting = true;
-    sunMat.emissiveColor = new Color3(1.0, 0.92, 0.68);
+    sunMat.emissiveColor = new Color3(1.0, 0.94, 0.78);
     this.sunDisc.material = sunMat;
     this.sunDisc.isPickable = false;
+
+    this.sunHalo = MeshBuilder.CreatePlane("sunHalo", { size: 78 }, scene);
+    this.sunHalo.billboardMode = 7;
+    const haloMat = new StandardMaterial("sunHaloMat", scene);
+    haloMat.diffuseTexture = createRadialGlowTexture(scene, "rgba(255,232,182,0.82)", "rgba(255,214,150,0)");
+    haloMat.emissiveTexture = haloMat.diffuseTexture;
+    haloMat.useAlphaFromDiffuseTexture = true;
+    haloMat.disableLighting = true;
+    haloMat.alpha = 0.85;
+    this.sunHalo.material = haloMat;
+    this.sunHalo.isPickable = false;
 
     this.moonDisc = MeshBuilder.CreateSphere("moonDisc", { diameter: 10, segments: 12 }, scene);
     const moonMat = new StandardMaterial("moonMat", scene);
@@ -158,12 +193,12 @@ export class WorldBuilder {
     this.moonDisc.material = moonMat;
     this.moonDisc.isPickable = false;
 
-    // Star field dome for night scenes (Photo 3!)
+    // Star field dome for night scenes
     const starPositions = [];
     for (let i = 0; i < 220; i++) {
       const a = Math.random() * Math.PI * 2;
       const elev = 0.15 + Math.random() * 1.35;
-      const r = 162;
+      const r = 185;
       starPositions.push(
         Math.cos(a) * Math.cos(elev) * r,
         Math.sin(elev) * r,
@@ -176,12 +211,13 @@ export class WorldBuilder {
     starMat.disableLighting = true;
     starMat.emissiveColor = new Color3(0.95, 0.97, 1.0);
     starMat.pointsCloud = true;
-    starMat.pointSize = 2.6;
+    starMat.pointSize = 2.4;
     starMat.alpha = 0;
     this.starSystem.material = starMat;
     this.starSystem.isPickable = false;
 
     this.sparkTex = this._createSparkTexture();
+    this.smokeTex = this._createSmokeTexture();
   }
 
   _createMaterials() {
@@ -234,6 +270,40 @@ export class WorldBuilder {
     rockMat.diffuseTexture = createRockTexture(s);
     rockMat.specularColor = new Color3(0.12, 0.11, 0.09);
     this.materials.rock = rockMat;
+
+    const cliffMat = new StandardMaterial("cliffMat", s);
+    cliffMat.diffuseTexture = createStratifiedCliffTexture(s);
+    cliffMat.specularColor = new Color3(0.08, 0.07, 0.06);
+    this.materials.cliff = cliffMat;
+
+    const canopyMat = new StandardMaterial("canopyMat", s);
+    canopyMat.diffuseTexture = createForestCanopyTexture(s);
+    canopyMat.diffuseTexture.hasAlpha = true;
+    canopyMat.useAlphaFromDiffuseTexture = true;
+    canopyMat.backFaceCulling = false;
+    canopyMat.specularColor = Color3.Black();
+    this.materials.canopy = canopyMat;
+
+    const beachGrassMat = new StandardMaterial("beachGrassMat", s);
+    beachGrassMat.diffuseTexture = createBeachGrassTexture(s);
+    beachGrassMat.useAlphaFromDiffuseTexture = true;
+    beachGrassMat.backFaceCulling = false;
+    beachGrassMat.specularColor = Color3.Black();
+    this.materials.beachGrass = beachGrassMat;
+
+    const flameBillMat = new StandardMaterial("flameBillMat", s);
+    flameBillMat.diffuseTexture = createFlameBillboardTexture(s);
+    flameBillMat.emissiveTexture = flameBillMat.diffuseTexture;
+    flameBillMat.useAlphaFromDiffuseTexture = true;
+    flameBillMat.disableLighting = true;
+    flameBillMat.backFaceCulling = false;
+    this.materials.flameBill = flameBillMat;
+
+    const emberMat = new StandardMaterial("emberMat", s);
+    emberMat.diffuseTexture = createEmberBedTexture(s);
+    emberMat.emissiveTexture = emberMat.diffuseTexture;
+    emberMat.emissiveColor = new Color3(0.85, 0.42, 0.14);
+    this.materials.ember = emberMat;
 
     const fireGlowMat = new StandardMaterial("fireGlowMat", s);
     fireGlowMat.diffuseTexture = createRadialGlowTexture(s, "rgba(255,165,65,0.68)", "rgba(255,95,10,0)");
@@ -294,7 +364,6 @@ export class WorldBuilder {
     const positions = [];
     const indices = [];
     const uvs = [];
-    const colors = [];
 
     for (let z = 0; z <= segs; z++) {
       const vz = (z / segs - 0.5) * size;
@@ -303,52 +372,6 @@ export class WorldBuilder {
         const h = getTerrainHeight(vx, vz);
         positions.push(vx, h, vz);
         uvs.push(x / segs, z / segs);
-
-        // Rich coastal biome vertex colors matching Photo 1!
-        let r = 0.92, g = 0.84, b = 0.66;
-        if (h < -1.9) {
-          // Deep tropical lagoon floor
-          r = 0.06; g = 0.32; b = 0.44;
-        } else if (h < 0.02) {
-          // Glowing crystal turquoise shallow sandbar!
-          const t = (h + 1.9) / 1.92;
-          r = 0.14 + t * 0.64;
-          g = 0.62 + t * 0.2;
-          b = 0.62 + t * 0.02;
-        } else if (h < 0.42) {
-          // Wet darker shoreline sand
-          const t = h / 0.42;
-          r = 0.72 + t * 0.2;
-          g = 0.63 + t * 0.21;
-          b = 0.46 + t * 0.2;
-        } else if (h < 2.05) {
-          // Bright sunlit creamy-gold beach sand
-          const t = (h - 0.42) / 1.63;
-          r = 0.94 - t * 0.03;
-          g = 0.86 - t * 0.04;
-          b = 0.66 - t * 0.08;
-        } else if (h < 6.4) {
-          // Rich mottled emerald/olive tropical grass
-          const t = (h - 2.05) / 4.35;
-          const patch = Math.sin(vx * 0.14) * Math.cos(vz * 0.14) * 0.05;
-          r = 0.32 - t * 0.09 + patch;
-          g = 0.56 - t * 0.05 + patch * 1.1;
-          b = 0.20 - t * 0.04;
-        } else {
-          // Warm limestone & volcanic hilltops
-          const t = Math.min(1, (h - 6.4) / 4.2);
-          r = 0.44 + t * 0.12;
-          g = 0.43 + t * 0.09;
-          b = 0.35 + t * 0.09;
-        }
-        // Subtle organic micro-grain variation
-        const n = Math.sin(vx * 0.26 + vz * 0.19) * 0.035;
-        colors.push(
-          Math.max(0, Math.min(1, r + n)),
-          Math.max(0, Math.min(1, g + n)),
-          Math.max(0, Math.min(1, b + n * 0.5)),
-          1
-        );
       }
     }
 
@@ -366,7 +389,6 @@ export class WorldBuilder {
 
     const normals = [];
     VertexData.ComputeNormals(positions, indices, normals);
-    // Ensure all terrain normals point upward (+Y) for Babylon's left-handed lighting
     for (let i = 1; i < normals.length; i += 3) {
       if (normals[i] < 0) {
         normals[i - 1] = -normals[i - 1];
@@ -381,74 +403,118 @@ export class WorldBuilder {
     vd.indices = indices;
     vd.normals = normals;
     vd.uvs = uvs;
-    vd.colors = colors;
     vd.applyToMesh(mesh);
 
+    // Baked slope-splatted albedo (cliffs, wet sand, ivory beach, olive moss) + bump + ocean heightmap
+    const maps = createIslandTerrainMaps(this.scene, size, getTerrainHeight, this.quality);
+    this.oceanHeightMapTex = maps.heightMapTex;
+
     const mat = new StandardMaterial("terrainMat", this.scene);
-    mat.diffuseTexture = createSandDetailTexture(this.scene);
+    mat.diffuseTexture = maps.albedoTex;
+    mat.bumpTexture = maps.bumpTex;
+    mat.bumpTexture.level = 0.55;
     mat.diffuseColor = new Color3(1, 1, 1);
-    mat.specularColor = new Color3(0.06, 0.06, 0.05);
+    mat.specularColor = new Color3(0.08, 0.08, 0.07);
     mat.backFaceCulling = false;
     mesh.material = mat;
-    mesh.hasVertexAlpha = false;
     mesh.receiveShadows = true;
     mesh.freezeWorldMatrix();
     this.terrainMesh = mesh;
 
-    // Scatter decorative submerged boulders visible through crystal water (Photo 1!)
+    // Scatter natural coastal boulders & submerged reef rocks (Photo 1, 3, 5!)
     const rockCoords = [
       [26, -42], [18, -50], [-42, 32], [-50, 20], [58, 12], [48, -18],
       [34, 48], [-16, -48], [-48, -42], [62, 38], [2, -52], [42, -32],
+      [-28, -28], [22, 38], [-12, 46], [52, 24], [38, -22], [-34, 44],
     ];
     rockCoords.forEach(([rx, rz], i) => {
+      const h = getTerrainHeight(rx, rz);
       const boulder = MeshBuilder.CreatePolyhedron(`seaRock_${i}`, {
         type: 2,
-        size: 1.0 + (i % 3) * 0.55,
+        size: 0.9 + (i % 4) * 0.48,
       }, this.scene);
-      boulder.scaling = new Vector3(1.2, 0.62, 1.0);
-      boulder.position.set(rx, getTerrainHeight(rx, rz) + 0.3, rz);
-      boulder.rotation.y = i * 1.1;
-      boulder.material = this.materials.rock;
+      boulder.scaling = new Vector3(1.25, 0.58 + (i % 2) * 0.16, 1.05);
+      boulder.position.set(rx, h + 0.18, rz);
+      boulder.rotation.set(0.1 * (i % 3), i * 1.15, 0.08);
+      boulder.material = i % 2 === 0 ? this.materials.cliff : this.materials.rock;
       boulder.freezeWorldMatrix();
       boulder.isPickable = false;
     });
   }
 
   _createOceanAndFoam() {
-    // Rich translucent tropical ocean surface
-    const water = MeshBuilder.CreateGround("ocean", { width: 420, height: 420, subdivisions: 2 }, this.scene);
+    // High-craft single-pass GLSL reef ocean (turquoise shallows, caustics, foam, Fresnel sky reflection!)
+    const sub = this.quality === "low" ? 24 : 42;
+    const water = MeshBuilder.CreateGround("ocean", { width: 420, height: 420, subdivisions: sub }, this.scene);
     water.position.y = WATER_LEVEL;
-    const wMat = new StandardMaterial("oceanMat", this.scene);
-    wMat.diffuseColor = new Color3(0.06, 0.42, 0.56);
-    wMat.specularColor = new Color3(0.85, 0.96, 1.0);
-    wMat.specularPower = 84;
-    wMat.emissiveColor = new Color3(0.02, 0.16, 0.24);
-    wMat.alpha = 0.78;
-    this.waterTex = createWaterBumpTexture(this.scene);
-    wMat.bumpTexture = this.waterTex;
-    wMat.bumpTexture.level = 0.65;
-    water.material = wMat;
-    water.receiveShadows = true;
+    this.oceanMat = createOceanShaderMaterial(this.scene, this.oceanHeightMapTex, 260);
+    water.material = this.oceanMat;
     water.isPickable = false;
     this.waterMesh = water;
+  }
 
-    // Luminous turquoise shallow lagoon halo around main & spit islands (Photo 1!)
-    const lagoons = [
-      { x: MAIN_ISLAND.x, z: MAIN_ISLAND.z, d: 132, a: 0.24 },
-      { x: SPIT_ISLAND.x, z: SPIT_ISLAND.z, d: 58, a: 0.24 },
-      { x: LIGHTHOUSE_ISLAND.x, z: LIGHTHOUSE_ISLAND.z, d: 46, a: 0.2 },
+  _createDramaticLandmarks() {
+    // 1. Iconic distant misty volcanic mountain peak behind the cove (Photo 1 & 6!)
+    const peakRoot = new TransformNode("volcanicPeak", this.scene);
+    peakRoot.position.set(-76, -3.0, 96);
+
+    const pSegs = 28;
+    const pSize = 128;
+    const pPos = [], pIdx = [], pUv = [];
+    for (let z = 0; z <= pSegs; z++) {
+      const vz = (z / pSegs - 0.5) * pSize;
+      for (let x = 0; x <= pSegs; x++) {
+        const vx = (x / pSegs - 0.5) * pSize;
+        const d = Math.hypot(vx, vz) / (pSize * 0.48);
+        const ridge = Math.sin(vx * 0.075) * Math.cos(vz * 0.065) * 6.5 + Math.cos((vx + vz) * 0.14) * 2.5;
+        const cone = Math.max(0, 1 - d);
+        const h = Math.pow(cone, 1.45) * 46 + ridge * cone * 0.85 - 1.0;
+        pPos.push(vx, h, vz);
+        pUv.push(x / pSegs, z / pSegs);
+      }
+    }
+    const prow = pSegs + 1;
+    for (let z = 0; z < pSegs; z++) {
+      for (let x = 0; x < pSegs; x++) {
+        const a = z * prow + x;
+        pIdx.push(a, a + 1, a + prow, a + 1, a + prow + 1, a + prow);
+      }
+    }
+    const pNorm = [];
+    VertexData.ComputeNormals(pPos, pIdx, pNorm);
+    const peakMesh = new Mesh("peakMesh", this.scene);
+    const pvd = new VertexData();
+    pvd.positions = pPos; pvd.indices = pIdx; pvd.normals = pNorm; pvd.uvs = pUv;
+    pvd.applyToMesh(peakMesh);
+    const peakMat = new StandardMaterial("peakMat", this.scene);
+    peakMat.diffuseTexture = this.materials.cliff.diffuseTexture;
+    peakMat.diffuseColor = new Color3(0.56, 0.64, 0.48);
+    peakMat.specularColor = Color3.Black();
+    peakMat.backFaceCulling = false;
+    peakMesh.material = peakMat;
+    peakMesh.parent = peakRoot;
+    peakMesh.isPickable = false;
+    peakMesh.freezeWorldMatrix();
+
+    // 2. Sculpted leaning coastal sea-stack rock & rugged shoreline cliffs (exact silhouette of Photo 1 & 5!)
+    const stacks = [
+      { x: 46, z: 16, sx: 4.8, sy: 6.2, sz: 3.4, rx: 0.1, ry: 0.5, rz: -0.48 },
+      { x: -34, z: 12, sx: 6.5, sy: 9.2, sz: 5.2, rx: 0.05, ry: 0.2, rz: 0.12 },
+      { x: -16, z: 32, sx: 8.5, sy: 7.4, sz: 5.8, rx: -0.05, ry: 0.8, rz: 0.08 },
+      { x: -40, z: 24, sx: 6.2, sy: 8.5, sz: 5.0, rx: 0.04, ry: -0.4, rz: -0.1 },
+      { x: 38, z: -26, sx: 3.2, sy: 2.2, sz: 2.6, rx: 0.1, ry: 1.2, rz: 0.25 },
+      { x: 18, z: 42, sx: 4.5, sy: 3.6, sz: 3.4, rx: 0.0, ry: 0.6, rz: -0.2 },
     ];
-    lagoons.forEach((lg, idx) => {
-      const disc = MeshBuilder.CreateDisc(`lagoon_${idx}`, { radius: lg.d * 0.5, tessellation: 42 }, this.scene);
-      disc.rotation.x = Math.PI / 2;
-      disc.position.set(lg.x, WATER_LEVEL - 0.12, lg.z);
-      const lm = new StandardMaterial(`lagoonMat_${idx}`, this.scene);
-      lm.diffuseColor = new Color3(0.12, 0.78, 0.76);
-      lm.emissiveColor = new Color3(0.06, 0.42, 0.45);
-      lm.alpha = lg.a;
-      lm.disableLighting = false;
-      disc.material = lm;
-      disc.isPickable = false;
+    stacks.forEach((s, i) => {
+      const h = getTerrainHeight(s.x, s.z);
+      const slab = MeshBuilder.CreatePolyhedron(`cliffStack_${i}`, { type: 2, size: 1.0 }, this.scene);
+      slab.scaling.set(s.sx, s.sy, s.sz);
+      slab.position.set(s.x, h + s.sy * 0.28, s.z);
+      slab.rotation.set(s.rx, s.ry, s.rz);
+      slab.material = this.materials.cliff;
+      slab.receiveShadows = true;
+      slab.isPickable = false;
+      slab.freezeWorldMatrix();
     });
   }
 
@@ -675,71 +741,116 @@ export class WorldBuilder {
     this.lighthouseBeam = beamPivot;
   }
 
-  _createCloudsAndGrass() {
-    // Soft puffy sunlit clouds (Photo 1 & 5)
-    const cloudMat = new StandardMaterial("cloudMat", this.scene);
-    cloudMat.diffuseColor = new Color3(0.96, 0.97, 0.99);
-    cloudMat.emissiveColor = new Color3(0.28, 0.3, 0.34);
-    cloudMat.specularColor = Color3.Black();
-    cloudMat.alpha = 0.82;
+  _createForestAndGrass() {
+    // 1. Dense rainforest broadleaf canopy crowning hillsides & cliffs (merged for 60 FPS on phones!)
+    const canopyMeshes = [];
+    const trunkMeshes = [];
+    const treeCount = this.quality === "low" ? 42 : 76;
 
-    for (let i = 0; i < 12; i++) {
-      const cluster = new TransformNode(`cloud_${i}`, this.scene);
-      const ang = (i / 12) * Math.PI * 2;
-      const dist = 75 + (i % 3) * 32;
-      cluster.position.set(Math.cos(ang) * dist, 38 + (i % 4) * 5, Math.sin(ang) * dist);
+    // Seeded pseudo-random for deterministic lush look across all devices
+    let s = 918273;
+    const rng = () => {
+      s = (s * 16807) % 2147483647;
+      return (s - 1) / 2147483646;
+    };
+
+    for (let i = 0; i < treeCount; i++) {
+      const a = rng() * Math.PI * 2;
+      const r = 16 + rng() * 34;
+      const tx = MAIN_ISLAND.x + Math.cos(a) * r;
+      const tz = MAIN_ISLAND.z + Math.sin(a) * r;
+      const ty = getTerrainHeight(tx, tz);
+      if (ty < 3.6) continue;
+      if (Math.hypot(tx - 6, tz + 8) < 12) continue; // keep camp clearing open
+      if (Math.hypot(tx - CAVE_CENTER.x, tz - CAVE_CENTER.z) < 7) continue;
+
+      const scale = 0.85 + rng() * 0.75;
+      const trunkH = 3.2 * scale;
+      const trunk = MeshBuilder.CreateCylinder(`ctrk_${i}`, {
+        diameterBottom: 0.55 * scale, diameterTop: 0.34 * scale, height: trunkH, tessellation: 5,
+      }, this.scene);
+      trunk.position.set(tx, ty + trunkH * 0.45, tz);
+      trunk.rotation.z = (rng() - 0.5) * 0.14;
+      trunkMeshes.push(trunk);
+
+      // Crossed layered olive-emerald foliage cards (Photo 1, 5, 6!)
+      const crownSize = 5.4 * scale;
       for (let p = 0; p < 3; p++) {
-        const puff = MeshBuilder.CreateSphere(`cp_${i}_${p}`, { diameter: 14 + (p % 2) * 6, segments: 8 }, this.scene);
-        puff.scaling.set(1.5, 0.55, 1.1);
-        puff.position.set((p - 1) * 9, (p === 1 ? 2.5 : 0), (p % 2) * 3);
-        puff.material = cloudMat;
-        puff.parent = cluster;
-        puff.isPickable = false;
+        const card = MeshBuilder.CreatePlane(`ccard_${i}_${p}`, { size: crownSize }, this.scene);
+        card.position.set(tx + (rng() - 0.5) * 1.1, ty + trunkH + 1.2 * scale, tz + (rng() - 0.5) * 1.1);
+        card.rotation.y = (p / 3) * Math.PI + rng() * 0.4;
+        card.rotation.x = (p === 2 ? Math.PI * 0.38 : 0.12);
+        canopyMeshes.push(card);
       }
-      this.clouds.push({ node: cluster, speed: 0.35 + (i % 3) * 0.18 });
     }
 
-    // Organic alpha-cutout tropical grass tufts around camp & hillsides (Photo 4!)
-    const grassTex = new DynamicTexture("grassTuftTex", { width: 128, height: 128 }, this.scene, false);
-    const gctx = grassTex.getContext();
-    gctx.clearRect(0, 0, 128, 128);
-    for (let b = 0; b < 9; b++) {
-      const bx = 18 + b * 11;
-      const lean = (b - 4) * 5;
-      const bh = 68 + (b % 3) * 18;
-      gctx.strokeStyle = b % 2 === 0 ? "#4d8528" : "#6ea137";
-      gctx.lineWidth = 6;
-      gctx.lineCap = "round";
-      gctx.beginPath();
-      gctx.moveTo(bx, 126);
-      gctx.quadraticCurveTo(bx + lean * 0.5, 126 - bh * 0.5, bx + lean, 126 - bh);
-      gctx.stroke();
+    if (trunkMeshes.length > 0) {
+      const mergedTrunks = Mesh.MergeMeshes(trunkMeshes, true, true, undefined, false, false);
+      if (mergedTrunks) {
+        mergedTrunks.material = this.materials.palmBark;
+        mergedTrunks.isPickable = false;
+        mergedTrunks.freezeWorldMatrix();
+      }
     }
-    grassTex.hasAlpha = true;
-    grassTex.update();
+    if (canopyMeshes.length > 0) {
+      const mergedCanopy = Mesh.MergeMeshes(canopyMeshes, true, true, undefined, false, false);
+      if (mergedCanopy) {
+        mergedCanopy.material = this.materials.canopy;
+        mergedCanopy.isPickable = false;
+        mergedCanopy.freezeWorldMatrix();
+      }
+    }
 
-    const tuftMat = new StandardMaterial("grassTuftMat", this.scene);
-    tuftMat.diffuseTexture = grassTex;
-    tuftMat.useAlphaFromDiffuseTexture = true;
-    tuftMat.backFaceCulling = false;
-    tuftMat.specularColor = Color3.Black();
-
-    const tuftCount = this.quality === "low" ? 36 : 80;
+    // 2. Low natural olive coastal beach grass patches & jungle floor tufts (merged for mobile FPS — Photo 3!)
+    const grassMeshes = [];
+    const tuftCount = this.quality === "low" ? 45 : 95;
     for (let i = 0; i < tuftCount; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 4 + Math.random() * 44;
+      const a = rng() * Math.PI * 2;
+      const r = 6 + rng() * 44;
       const gx = MAIN_ISLAND.x + Math.cos(a) * r;
       const gz = MAIN_ISLAND.z + Math.sin(a) * r;
       const gy = getTerrainHeight(gx, gz);
-      if (gy < 2.05 || gy > 7.5) continue;
-      const rot = Math.random() * Math.PI;
+      if (gy < 1.15 || gy > 6.8) continue;
+      const rot = rng() * Math.PI;
+      const gw = 1.05 + rng() * 0.85;
+      const gh = 0.48 + rng() * 0.35;
       for (let p = 0; p < 2; p++) {
-        const blade = MeshBuilder.CreatePlane(`grass_${i}_${p}`, { width: 1.15, height: 0.9 }, this.scene);
-        blade.position.set(gx, gy + 0.36, gz);
+        const blade = MeshBuilder.CreatePlane(`grass_${i}_${p}`, { width: gw, height: gh }, this.scene);
+        blade.position.set(gx, gy + gh * 0.42, gz);
         blade.rotation.y = rot + p * (Math.PI / 2);
-        blade.material = tuftMat;
-        blade.isPickable = false;
-        blade.freezeWorldMatrix();
+        grassMeshes.push(blade);
+      }
+    }
+    if (grassMeshes.length > 0) {
+      const mergedGrass = Mesh.MergeMeshes(grassMeshes, true, true, undefined, false, false);
+      if (mergedGrass) {
+        mergedGrass.material = this.materials.beachGrass;
+        mergedGrass.isPickable = false;
+        mergedGrass.freezeWorldMatrix();
+      }
+    }
+
+    // 3. Small weathered beach pebbles scattered near the sand/water transition (Photo 1 & 5!)
+    const pebbleMeshes = [];
+    for (let i = 0; i < 38; i++) {
+      const a = rng() * Math.PI * 2;
+      const r = 24 + rng() * 28;
+      const px = Math.cos(a) * r;
+      const pz = Math.sin(a) * r;
+      const py = getTerrainHeight(px, pz);
+      if (py < 0.05 || py > 2.1) continue;
+      const peb = MeshBuilder.CreatePolyhedron(`peb_${i}`, { type: 2, size: 0.22 + rng() * 0.32 }, this.scene);
+      peb.scaling.set(1.3, 0.55, 1.0);
+      peb.position.set(px, py + 0.06, pz);
+      peb.rotation.y = rng() * Math.PI * 2;
+      pebbleMeshes.push(peb);
+    }
+    if (pebbleMeshes.length > 0) {
+      const mergedPebbles = Mesh.MergeMeshes(pebbleMeshes, true, true, undefined, false, false);
+      if (mergedPebbles) {
+        mergedPebbles.material = this.materials.rock;
+        mergedPebbles.isPickable = false;
+        mergedPebbles.freezeWorldMatrix();
       }
     }
   }
@@ -956,7 +1067,10 @@ export class WorldBuilder {
       entry.light.setEnabled(Boolean(st.lit));
     }
     if (entry.particles) {
-      entry.particles.emitRate = st.lit ? 26 : 0;
+      entry.particles.emitRate = st.lit ? 22 : 0;
+    }
+    if (entry.smoke) {
+      entry.smoke.emitRate = st.lit ? 8 : 0;
     }
   }
 
@@ -964,6 +1078,7 @@ export class WorldBuilder {
     const entry = this.structureMeshes.get(id);
     if (entry) {
       if (entry.particles) entry.particles.dispose();
+      if (entry.smoke) entry.smoke.dispose();
       if (entry.light) entry.light.dispose();
       entry.root.dispose();
       this.structureMeshes.delete(id);
@@ -974,7 +1089,7 @@ export class WorldBuilder {
     const root = new TransformNode(`st_${st.id}`, this.scene);
     root.position.set(st.x, st.y, st.z);
     root.rotation.y = st.rot || 0;
-    const entry = { root, doorPivot: null, fireGroup: null, light: null, particles: null };
+    const entry = { root, doorPivot: null, fireGroup: null, light: null, particles: null, smoke: null };
 
     if (st.type === "wall") {
       const wall = MeshBuilder.CreateBox(`wall_${st.id}`, { width: 3.2, height: 3.0, depth: 0.58 }, this.scene);
@@ -1092,84 +1207,104 @@ export class WorldBuilder {
     fireGroup.position.copyFrom(offset);
     fireGroup.parent = entry.root;
 
-    // Warm radial orange ground light pool (Photo 3 & 4!)
+    // Warm radial orange ground light pool + glowing ember coal bed (Photo 2!)
     if (st.type === "campfire") {
-      const glowDisc = MeshBuilder.CreateDisc(`fglow_${st.id}`, { radius: 4.8, tessellation: 24 }, this.scene);
+      const glowDisc = MeshBuilder.CreateDisc(`fglow_${st.id}`, { radius: 5.2, tessellation: 24 }, this.scene);
       glowDisc.rotation.x = Math.PI / 2;
-      glowDisc.position.set(0, -offset.y + 0.06, 0);
+      glowDisc.position.set(0, -offset.y + 0.05, 0);
       glowDisc.material = this.materials.fireGlow;
       glowDisc.parent = fireGroup;
       glowDisc.isPickable = false;
+
+      const coals = MeshBuilder.CreateDisc(`coals_${st.id}`, { radius: 0.72, tessellation: 14 }, this.scene);
+      coals.rotation.x = Math.PI / 2;
+      coals.position.set(0, -offset.y + 0.14, 0);
+      coals.material = this.materials.ember;
+      coals.parent = fireGroup;
+      coals.isPickable = false;
     }
 
-    const outer = MeshBuilder.CreateCylinder(`fo_${st.id}`, {
-      diameterBottom: 0.65,
-      diameterTop: 0.05,
-      height: 1.05,
-      tessellation: 7,
-    }, this.scene);
-    outer.position.y = 0.38;
-    outer.material = this.materials.flame;
-    outer.parent = fireGroup;
+    // Layered crossed alpha-blended flame billboards (replaces blocky cone!)
+    const flameSize = st.type === "campfire" ? 1.25 : 0.72;
+    const f1 = MeshBuilder.CreatePlane(`fb1_${st.id}`, { width: flameSize * 0.9, height: flameSize * 1.15 }, this.scene);
+    f1.position.y = flameSize * 0.42;
+    f1.material = this.materials.flameBill;
+    f1.parent = fireGroup;
+    f1.isPickable = false;
 
-    const inner = MeshBuilder.CreateCylinder(`fi_${st.id}`, {
-      diameterBottom: 0.35,
-      diameterTop: 0.04,
-      height: 0.72,
-      tessellation: 6,
-    }, this.scene);
-    inner.position.y = 0.26;
-    inner.material = this.materials.flameInner;
-    inner.parent = fireGroup;
+    const f2 = MeshBuilder.CreatePlane(`fb2_${st.id}`, { width: flameSize * 0.85, height: flameSize * 1.05 }, this.scene);
+    f2.position.y = flameSize * 0.38;
+    f2.rotation.y = Math.PI * 0.5;
+    f2.material = this.materials.flameBill;
+    f2.parent = fireGroup;
+    f2.isPickable = false;
 
-    this.flames.push({ outer, inner, phase: Math.random() * 6.28 });
+    const f3 = MeshBuilder.CreatePlane(`fb3_${st.id}`, { width: flameSize * 0.72, height: flameSize * 0.9 }, this.scene);
+    f3.position.y = flameSize * 0.32;
+    f3.rotation.y = Math.PI * 0.25;
+    f3.material = this.materials.flameBill;
+    f3.parent = fireGroup;
+    f3.isPickable = false;
 
-    // Warm flickering dynamic PointLight (Photo 3 & 4!)
-    const light = new PointLight(`flLight_${st.id}`, new Vector3(st.x + offset.x, st.y + offset.y + 0.8, st.z + offset.z), this.scene);
-    light.diffuse = new Color3(1.0, 0.56, 0.2);
+    this.flames.push({ outer: f1, inner: f2, extra: f3, phase: Math.random() * 6.28 });
+
+    // Warm flickering dynamic PointLight
+    const light = new PointLight(`flLight_${st.id}`, new Vector3(st.x + offset.x, st.y + offset.y + 0.9, st.z + offset.z), this.scene);
+    light.diffuse = new Color3(1.0, 0.58, 0.22);
     light.specular = new Color3(1.0, 0.68, 0.3);
     light.intensity = baseIntensity;
     light.range = range;
     this.campLights.push({ light, base: baseIntensity });
 
-    // Rising glowing sparks & embers (Photo 3!)
-    const ps = new ParticleSystem(`sparks_${st.id}`, 70, this.scene);
+    // Fine bright rising ember sparks (Photo 2!)
+    const ps = new ParticleSystem(`sparks_${st.id}`, 60, this.scene);
     ps.particleTexture = this.sparkTex;
-    ps.emitter = new Vector3(st.x + offset.x, st.y + offset.y + 0.2, st.z + offset.z);
-    ps.minEmitBox = new Vector3(-0.35, 0, -0.35);
-    ps.maxEmitBox = new Vector3(0.35, 0.1, 0.35);
-    ps.color1 = new Color4(1.0, 0.82, 0.32, 1.0);
-    ps.color2 = new Color4(1.0, 0.42, 0.08, 0.85);
+    ps.emitter = new Vector3(st.x + offset.x, st.y + offset.y + 0.25, st.z + offset.z);
+    ps.minEmitBox = new Vector3(-0.28, 0, -0.28);
+    ps.maxEmitBox = new Vector3(0.28, 0.12, 0.28);
+    ps.color1 = new Color4(1.0, 0.85, 0.42, 1.0);
+    ps.color2 = new Color4(1.0, 0.45, 0.1, 0.85);
     ps.colorDead = new Color4(0.3, 0.1, 0.0, 0.0);
-    ps.minSize = 0.09;
-    ps.maxSize = 0.28;
-    ps.minLifeTime = 0.6;
-    ps.maxLifeTime = 1.6;
-    ps.emitRate = st.lit ? 26 : 0;
-    ps.direction1 = new Vector3(-0.6, 1.8, -0.6);
-    ps.direction2 = new Vector3(0.6, 3.6, 0.6);
+    ps.minSize = 0.04;
+    ps.maxSize = 0.12;
+    ps.minLifeTime = 0.7;
+    ps.maxLifeTime = 1.9;
+    ps.emitRate = st.lit ? 22 : 0;
+    ps.direction1 = new Vector3(-0.45, 1.6, -0.45);
+    ps.direction2 = new Vector3(0.45, 3.2, 0.45);
     ps.start();
+
+    // Soft drifting smoke wisps above campfire (BLENDMODE_STANDARD avoids glowing white additive circles!)
+    let smoke = null;
+    if (st.type === "campfire") {
+      smoke = new ParticleSystem(`smoke_${st.id}`, 24, this.scene);
+      smoke.particleTexture = this.smokeTex;
+      smoke.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+      smoke.emitter = new Vector3(st.x + offset.x, st.y + offset.y + 0.95, st.z + offset.z);
+      smoke.minEmitBox = new Vector3(-0.18, 0, -0.18);
+      smoke.maxEmitBox = new Vector3(0.18, 0.1, 0.18);
+      smoke.color1 = new Color4(0.45, 0.44, 0.42, 0.22);
+      smoke.color2 = new Color4(0.62, 0.60, 0.58, 0.14);
+      smoke.colorDead = new Color4(0.68, 0.68, 0.68, 0.0);
+      smoke.minSize = 0.35;
+      smoke.maxSize = 1.05;
+      smoke.minLifeTime = 1.4;
+      smoke.maxLifeTime = 2.6;
+      smoke.emitRate = st.lit ? 6 : 0;
+      smoke.direction1 = new Vector3(-0.28, 1.0, -0.15);
+      smoke.direction2 = new Vector3(0.42, 1.7, 0.28);
+      smoke.start();
+    }
 
     entry.fireGroup = fireGroup;
     entry.light = light;
     entry.particles = ps;
+    entry.smoke = smoke;
   }
 
-  // Per-frame atmospheric animation (day/night cycle, waves, clouds, sparks, boat bobbing, lighthouse beam)
+  // Per-frame atmospheric animation (GLSL ocean waves, day/night golden hour, sun halo, sparks, boat, lighthouse)
   update(dt, timeSec, dayTime, weather, boatState, focusPos) {
-    // Scroll water ripple normal map
-    if (this.waterTex) {
-      this.waterTex.uOffset += dt * 0.022;
-      this.waterTex.vOffset += dt * 0.015;
-    }
-
-    // Drift clouds gently
-    for (const c of this.clouds) {
-      c.node.position.x += c.speed * dt;
-      if (c.node.position.x > 130) c.node.position.x = -130;
-    }
-
-    // Rotate lighthouse beacon beam (Photo 5!)
+    // Rotate lighthouse beacon beam
     if (this.lighthouseBeam) {
       this.lighthouseBeam.rotation.y += dt * 0.52;
     }
@@ -1187,49 +1322,78 @@ export class WorldBuilder {
       }
     }
 
-    // Flicker campfire flames & warm radial lights (Photo 3!)
+    // Organic flickering flame billboards & warm radial lights
     for (const f of this.flames) {
-      const s = 0.88 + Math.sin(timeSec * 14 + f.phase) * 0.14 + Math.cos(timeSec * 23 + f.phase) * 0.08;
-      f.outer.scaling.set(1, s, 1);
-      f.inner.scaling.set(1, s * 1.08, 1);
+      const s1 = 0.88 + Math.sin(timeSec * 13 + f.phase) * 0.16 + Math.cos(timeSec * 21 + f.phase) * 0.08;
+      const s2 = 0.85 + Math.cos(timeSec * 16 + f.phase * 1.4) * 0.18;
+      f.outer.scaling.set(0.92 + Math.sin(timeSec * 9 + f.phase) * 0.08, s1, 1);
+      f.inner.scaling.set(0.92 + Math.cos(timeSec * 11 + f.phase) * 0.08, s2, 1);
+      if (f.extra) f.extra.scaling.set(1, 0.86 + Math.sin(timeSec * 19 + f.phase) * 0.18, 1);
     }
     for (const cl of this.campLights) {
       cl.light.intensity = cl.base * (0.9 + Math.sin(timeSec * 11 + cl.base) * 0.12);
     }
 
-    // Day/night solar arc
+    // Day/night golden-hour solar arc
     const angle = (dayTime - 0.25) * Math.PI * 2;
     const sunElev = Math.sin(angle); // >0 day, <0 night
     const daylight = Math.max(0, Math.min(1, (sunElev + 0.15) / 0.55));
-    const twilight = Math.max(0, 1 - Math.abs(sunElev) / 0.28);
+    const twilight = Math.max(0, 1 - Math.abs(sunElev) / 0.34);
 
-    const sx = Math.cos(angle) * 140;
-    const sy = Math.sin(angle) * 120;
-    this.sunDisc.position.set(sx, sy, -75);
-    this.moonDisc.position.set(-sx, -sy, 75);
-    this.sunLight.direction.set(-sx * 0.008, -Math.max(0.25, Math.abs(sunElev)), 0.45);
+    const sx = Math.cos(angle) * 145;
+    const sy = Math.sin(angle) * 115;
+    const sz = -75;
+    this.sunDisc.position.set(sx, sy, sz);
+    if (this.sunHalo) {
+      this.sunHalo.position.set(sx * 0.96, sy * 0.96, sz * 0.96);
+      this.sunHalo.material.alpha = daylight * 0.85;
+    }
+    this.moonDisc.position.set(-sx, -sy, -sz);
+    const sunDir = new Vector3(-sx, -Math.max(22, Math.abs(sy)), -sz).normalize();
+    this.sunLight.direction.copyFrom(sunDir);
 
-    const stormDim = weather === "storm" ? 0.55 : weather === "rain" ? 0.72 : 1.0;
+    const stormDim = weather === "storm" ? 0.52 : weather === "rain" ? 0.72 : 1.0;
 
-    this.sunLight.intensity = (0.18 + daylight * 1.55) * stormDim;
-    this.hemiLight.intensity = (0.28 + daylight * 0.72) * stormDim;
+    this.sunLight.intensity = (0.2 + daylight * 1.65) * stormDim;
+    this.hemiLight.intensity = (0.26 + daylight * 0.74) * stormDim;
 
-    if (daylight > 0.4) {
-      this.sunLight.diffuse.set(1.0, 0.94 - twilight * 0.22, 0.84 - twilight * 0.36);
+    if (daylight > 0.35) {
+      this.sunLight.diffuse.set(1.0, 0.91 - twilight * 0.18, 0.74 - twilight * 0.28);
     } else {
-      // Cool moonlight blue (Photo 3!)
+      // Cool moonlight blue
       this.sunLight.diffuse.set(0.32, 0.46, 0.72);
     }
 
-    // Atmospheric fog & sky tint
-    const dayFogR = 0.72, dayFogG = 0.84, dayFogB = 0.9;
-    const nightFogR = 0.04, nightFogG = 0.08, nightFogB = 0.16;
-    const r = nightFogR + (dayFogR - nightFogR) * daylight * stormDim;
-    const g = nightFogG + (dayFogG - nightFogG) * daylight * stormDim;
-    const b = nightFogB + (dayFogB - nightFogB) * daylight * stormDim;
-    this.scene.fogColor.set(r + twilight * 0.18, g + twilight * 0.05, b);
-    this.scene.clearColor.set(r + twilight * 0.12, g + twilight * 0.03, b, 1);
-    this.scene.fogDensity = weather === "storm" ? 0.0095 : weather === "rain" ? 0.0068 : 0.0042;
+    // Crisp sunlit golden-hour atmospheric haze (Photo 1 & 6!)
+    const dayFogR = 0.82, dayFogG = 0.87, dayFogB = 0.89;
+    const nightFogR = 0.04, nightFogG = 0.07, nightFogB = 0.14;
+    const r = Math.min(1, nightFogR + (dayFogR - nightFogR) * daylight * stormDim + twilight * 0.12);
+    const g = Math.min(1, nightFogG + (dayFogG - nightFogG) * daylight * stormDim + twilight * 0.04);
+    const b = Math.min(1, nightFogB + (dayFogB - nightFogB) * daylight * stormDim);
+    this.scene.fogColor.set(r, g, b);
+    this.scene.clearColor.set(r, g, b, 1);
+    const fogD = weather === "storm" ? 0.0085 : weather === "rain" ? 0.0056 : 0.0028;
+    this.scene.fogDensity = fogD;
+
+    // Drive custom GLSL reef ocean shader uniforms
+    if (this.oceanMat) {
+      this.oceanMat.setFloat("uTime", timeSec);
+      const camPos = this.scene.activeCamera ? this.scene.activeCamera.position : new Vector3(0, 10, -40);
+      this.oceanMat.setVector3("uCameraPos", camPos);
+      this.oceanMat.setVector3("uSunDir", sunDir);
+      this.oceanMat.setColor3("uSunColor", this.sunLight.diffuse);
+      this.oceanMat.setColor3("uSkyColor", new Color3(0.56 + twilight * 0.16, 0.76, 0.90 - twilight * 0.14));
+      this.oceanMat.setColor3("uFogColor", this.scene.fogColor);
+      this.oceanMat.setFloat("uFogDensity", fogD);
+      this.oceanMat.setFloat("uDaylight", daylight * stormDim);
+    }
+
+    if (this.skyDome?.material) {
+      this.skyDome.material.emissiveColor.set(0, 0, 0);
+      if (this.skyDome.material.emissiveTexture) {
+        this.skyDome.material.emissiveTexture.level = Math.max(0.14, daylight * (0.95 - (1 - stormDim) * 0.35));
+      }
+    }
 
     if (this.starSystem) {
       this.starSystem.material.alpha = Math.max(0, 1 - daylight * 1.8);
