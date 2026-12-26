@@ -39,6 +39,7 @@ func _ready() -> void:
 	_build_islands()
 	_build_rocks_with_collisions()
 	_build_boat()
+	_build_god_rays()
 
 	players_root = Node3D.new()
 	players_root.name = "Players"
@@ -63,22 +64,64 @@ func _setup_environment() -> void:
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color(0.18, 0.48, 0.85)
-	sky_mat.sky_horizon_color = Color(0.68, 0.84, 0.94)
+	sky_mat.sky_horizon_color = Color(0.84, 0.82, 0.72)
 	sky_mat.ground_horizon_color = Color(0.55, 0.72, 0.82)
+	sky_mat.sun_angle_max = 28.0
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_bloom = 0.18
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.95, 0.86, 0.68)
+	env.fog_density = 0.0022
+	env.fog_sun_scatter = 0.45
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
 
+	# Golden sunlight with buttery soft shadows
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-48, 35, 0)
-	sun.light_energy = 1.4
+	sun.rotation_degrees = Vector3(-34, 38, 0)
+	sun.light_color = Color(1.0, 0.89, 0.68)
+	sun.light_energy = 1.65
 	sun.shadow_enabled = true
+	sun.shadow_blur = 2.6
+	sun.shadow_opacity = 0.68
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_blend_splits = true
 	add_child(sun)
+
+
+func _build_god_rays() -> void:
+	# Lightweight mobile-friendly golden God Ray shafts angled from the sun
+	var ray_mat := StandardMaterial3D.new()
+	ray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ray_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	ray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ray_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ray_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	ray_mat.albedo_color = Color(1.0, 0.86, 0.54, 0.09)
+
+	var offsets := [
+		Vector3(-18, 22, -10),
+		Vector3(0, 26, -14),
+		Vector3(16, 20, -6),
+		Vector3(-8, 24, 14),
+		Vector3(24, 24, 12),
+	]
+	for i in offsets.size():
+		var shaft := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(10.0, 56.0)
+		shaft.mesh = plane
+		shaft.material_override = ray_mat
+		shaft.position = offsets[i]
+		shaft.rotation_degrees = Vector3(56, 38 + i * 7, -18)
+		add_child(shaft)
 
 
 func _build_ocean() -> void:
@@ -117,6 +160,8 @@ func _build_islands() -> void:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(0.32, 0.56, 0.26)
 		mat.roughness = 0.88
+		mat.backlight_enabled = true
+		mat.backlight = Color(0.45, 0.62, 0.16)
 		mesh_inst.material_override = mat
 		body.add_child(mesh_inst)
 

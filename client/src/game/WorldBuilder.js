@@ -80,6 +80,11 @@ export class WorldBuilder {
     this.skyDome = null;
     this.sunDisc = null;
     this.sunHalo = null;
+    this.sunRays = null;
+    this.godRayGroup = null;
+    this.godRayShafts = [];
+    this.godRayMat = null;
+    this.sunRaysMat = null;
     this.moonDisc = null;
     this.buildGhost = null;
     this.sparkTex = null;
@@ -125,9 +130,12 @@ export class WorldBuilder {
       if (this.shadowGen) this.shadowGen.dispose();
       this.shadowGen = new ShadowGenerator(desiredSize, this.sunLight);
       this.shadowGen.useBlurExponentialShadowMap = true;
-      this.shadowGen.blurKernel = desiredSize >= 2048 ? 18 : 12;
-      this.shadowGen.bias = 0.0012;
-      this.shadowGen.normalBias = 0.02;
+      this.shadowGen.useKernelBlur = true;
+      this.shadowGen.blurKernel = desiredSize >= 2048 ? 28 : 20;
+      this.shadowGen.darkness = 0.36;
+      this.shadowGen.frustumEdgeFalloff = 0.25;
+      this.shadowGen.bias = 0.0009;
+      this.shadowGen.normalBias = 0.025;
       for (const m of this.shadowCasters) {
         if (m && !m.isDisposed()) {
           try { this.shadowGen.addShadowCaster(m); } catch {}
@@ -236,6 +244,107 @@ export class WorldBuilder {
     return tex;
   }
 
+  _createGodRays(scene) {
+    // 1. Soft radial Golden Sun Burst texture (lightweight 256×256)
+    const burstTex = new DynamicTexture("sunBurstTex", { width: 256, height: 256 }, scene, false);
+    const bctx = burstTex.getContext();
+    bctx.clearRect(0, 0, 256, 256);
+    bctx.save();
+    bctx.translate(128, 128);
+    const rayCount = 12;
+    for (let i = 0; i < rayCount; i++) {
+      bctx.save();
+      bctx.rotate((i / rayCount) * Math.PI * 2);
+      const rg = bctx.createLinearGradient(0, 0, 0, -124);
+      const peak = i % 2 === 0 ? 0.34 : 0.18;
+      rg.addColorStop(0, `rgba(255,238,185,${peak})`);
+      rg.addColorStop(0.45, `rgba(255,208,125,${peak * 0.45})`);
+      rg.addColorStop(1, "rgba(255,190,100,0)");
+      bctx.fillStyle = rg;
+      bctx.beginPath();
+      bctx.moveTo(-4, -6);
+      bctx.lineTo(4, -6);
+      bctx.lineTo(i % 2 === 0 ? 20 : 12, -124);
+      bctx.lineTo(i % 2 === 0 ? -20 : -12, -124);
+      bctx.closePath();
+      bctx.fill();
+      bctx.restore();
+    }
+    bctx.restore();
+    burstTex.hasAlpha = true;
+    burstTex.update();
+
+    this.sunRays = MeshBuilder.CreatePlane("sunGoldenRays", { size: 138 }, scene);
+    this.sunRays.billboardMode = 7;
+    this.sunRaysMat = new StandardMaterial("sunRaysMat", scene);
+    this.sunRaysMat.diffuseTexture = burstTex;
+    this.sunRaysMat.emissiveTexture = burstTex;
+    this.sunRaysMat.useAlphaFromDiffuseTexture = true;
+    this.sunRaysMat.disableLighting = true;
+    this.sunRaysMat.fogEnabled = false;
+    this.sunRaysMat.alphaMode = 2; // BLENDMODE_ADD
+    this.sunRaysMat.disableDepthWrite = true;
+    this.sunRaysMat.alpha = 0.55;
+    this.sunRays.material = this.sunRaysMat;
+    this.sunRays.isPickable = false;
+
+    // 2. Diagonal atmospheric God Ray shafts drifting across the island canopy
+    const shaftTex = new DynamicTexture("godRayShaftTex", { width: 128, height: 256 }, scene, false);
+    const sctx = shaftTex.getContext();
+    sctx.clearRect(0, 0, 128, 256);
+    const vg = sctx.createLinearGradient(0, 0, 0, 256);
+    vg.addColorStop(0, "rgba(255,232,168,0.0)");
+    vg.addColorStop(0.18, "rgba(255,224,148,0.68)");
+    vg.addColorStop(0.6, "rgba(255,204,120,0.34)");
+    vg.addColorStop(1, "rgba(255,190,100,0.0)");
+    sctx.fillStyle = vg;
+    sctx.fillRect(0, 0, 128, 256);
+    // Soft horizontal feather mask
+    sctx.globalCompositeOperation = "destination-in";
+    const hg = sctx.createLinearGradient(0, 0, 128, 0);
+    hg.addColorStop(0, "rgba(255,255,255,0)");
+    hg.addColorStop(0.35, "rgba(255,255,255,1)");
+    hg.addColorStop(0.65, "rgba(255,255,255,1)");
+    hg.addColorStop(1, "rgba(255,255,255,0)");
+    sctx.fillStyle = hg;
+    sctx.fillRect(0, 0, 128, 256);
+    shaftTex.hasAlpha = true;
+    shaftTex.update();
+
+    this.godRayMat = new StandardMaterial("godRayShaftMat", scene);
+    this.godRayMat.diffuseTexture = shaftTex;
+    this.godRayMat.emissiveTexture = shaftTex;
+    this.godRayMat.useAlphaFromDiffuseTexture = true;
+    this.godRayMat.disableLighting = true;
+    this.godRayMat.fogEnabled = false;
+    this.godRayMat.backFaceCulling = false;
+    this.godRayMat.alphaMode = 2; // BLENDMODE_ADD
+    this.godRayMat.disableDepthWrite = true;
+    this.godRayMat.alpha = 0.14;
+
+    this.godRayGroup = new TransformNode("godRayGroup", scene);
+    this.godRayShafts = [];
+    const layout = [
+      { ox: -22, oz: -10, w: 12, h: 68, tilt: 0.42 },
+      { ox: -4, oz: -16, w: 15, h: 76, tilt: 0.39 },
+      { ox: 14, oz: -6, w: 11, h: 64, tilt: 0.45 },
+      { ox: -12, oz: 12, w: 13, h: 72, tilt: 0.4 },
+      { ox: 8, oz: 16, w: 10, h: 62, tilt: 0.44 },
+      { ox: 26, oz: 6, w: 14, h: 74, tilt: 0.41 },
+    ];
+    for (let i = 0; i < layout.length; i++) {
+      const s = layout[i];
+      const shaft = MeshBuilder.CreatePlane(`godRay_${i}`, { width: s.w, height: s.h }, scene);
+      shaft.position.set(s.ox, 28, s.oz);
+      shaft.rotation.z = s.tilt;
+      shaft.rotation.y = (i * 0.55) - 0.8;
+      shaft.material = this.godRayMat;
+      shaft.isPickable = false;
+      shaft.parent = this.godRayGroup;
+      this.godRayShafts.push({ mesh: shaft, phase: i * 1.15, baseX: s.ox, baseZ: s.oz, baseTilt: s.tilt });
+    }
+  }
+
   _createLightingAndSky() {
     const scene = this.scene;
     // Cinematic ACES Filmic tone mapping (lightweight on mobile, huge photorealism boost!)
@@ -266,9 +375,12 @@ export class WorldBuilder {
       const mapSize = this.quality === "high" ? 2048 : 1024;
       this.shadowGen = new ShadowGenerator(mapSize, this.sunLight);
       this.shadowGen.useBlurExponentialShadowMap = true;
-      this.shadowGen.blurKernel = 14;
-      this.shadowGen.bias = 0.0012;
-      this.shadowGen.normalBias = 0.02;
+      this.shadowGen.useKernelBlur = true;
+      this.shadowGen.blurKernel = mapSize >= 2048 ? 28 : 20;
+      this.shadowGen.darkness = 0.36;
+      this.shadowGen.frustumEdgeFalloff = 0.25;
+      this.shadowGen.bias = 0.0009;
+      this.shadowGen.normalBias = 0.025;
     }
 
     // Painted tropical sky dome sized for full 1 km × 1 km world
@@ -300,6 +412,9 @@ export class WorldBuilder {
     haloMat.alpha = 0.85;
     this.sunHalo.material = haloMat;
     this.sunHalo.isPickable = false;
+
+    // Mobile-friendly Golden Rays (radial sun burst) & diagonal God Ray shafts
+    this._createGodRays(scene);
 
     this.moonDisc = MeshBuilder.CreateSphere("moonDisc", { diameter: 10, segments: 12 }, scene);
     const moonMat = new StandardMaterial("moonMat", scene);
@@ -364,13 +479,15 @@ export class WorldBuilder {
     frondMat.diffuseTexture.hasAlpha = true;
     frondMat.useAlphaFromDiffuseTexture = true;
     frondMat.backFaceCulling = false;
-    frondMat.specularColor = new Color3(0.08, 0.1, 0.05);
+    frondMat.specularColor = new Color3(0.24, 0.28, 0.08);
+    frondMat.emissiveColor = new Color3(0.08, 0.13, 0.03); // backlit leaf translucency
     this.materials.frond = frondMat;
 
     const leafMat = new StandardMaterial("leafMat", s);
     leafMat.diffuseColor = new Color3(0.18, 0.34, 0.14);
     leafMat.backFaceCulling = false;
-    leafMat.specularColor = new Color3(0.03, 0.04, 0.02);
+    leafMat.specularColor = new Color3(0.12, 0.16, 0.05);
+    leafMat.emissiveColor = new Color3(0.06, 0.11, 0.025);
     this.materials.leaf = leafMat;
 
     const bananaMat = new StandardMaterial("bananaMat", s);
@@ -378,7 +495,8 @@ export class WorldBuilder {
     bananaMat.diffuseTexture.hasAlpha = true;
     bananaMat.useAlphaFromDiffuseTexture = true;
     bananaMat.backFaceCulling = false;
-    bananaMat.specularColor = new Color3(0.18, 0.24, 0.1);
+    bananaMat.specularColor = new Color3(0.28, 0.34, 0.12);
+    bananaMat.emissiveColor = new Color3(0.09, 0.15, 0.03);
     this.materials.banana = bananaMat;
 
     const rockMat = new StandardMaterial("rockMat", s);
@@ -396,7 +514,8 @@ export class WorldBuilder {
     canopyMat.diffuseTexture.hasAlpha = true;
     canopyMat.useAlphaFromDiffuseTexture = true;
     canopyMat.backFaceCulling = false;
-    canopyMat.specularColor = Color3.Black();
+    canopyMat.specularColor = new Color3(0.08, 0.11, 0.03);
+    canopyMat.emissiveColor = new Color3(0.05, 0.09, 0.02);
     this.materials.canopy = canopyMat;
 
     const beachGrassMat = new StandardMaterial("beachGrassMat", s);
@@ -1578,6 +1697,48 @@ export class WorldBuilder {
     this.sunLight.direction.copyFrom(sunDir);
 
     const stormDim = weather === "storm" ? 0.52 : weather === "rain" ? 0.72 : 1.0;
+
+    // Golden solar starburst rays orbiting the sun disc
+    if (this.sunRays && this.sunRaysMat) {
+      this.sunRays.position.set(sx * 0.94, sy * 0.94, sz * 0.94);
+      this.sunRays.rotation.z = timeSec * 0.06;
+      const goldenBoost = 1.0 + twilight * 0.65;
+      this.sunRaysMat.alpha = Math.min(0.85, daylight * 0.48 * goldenBoost * stormDim);
+      this.sunRays.setEnabled(daylight > 0.08 && stormDim > 0.6);
+    }
+
+    // Diagonal atmospheric God Ray shafts drifting gently around the player
+    if (this.godRayGroup && this.godRayMat) {
+      const fx = focusPos ? focusPos.x : 0;
+      const fz = focusPos ? focusPos.z : 0;
+      this.godRayGroup.position.set(fx, 0, fz);
+      const rayAlpha = daylight * (0.11 + twilight * 0.09) * stormDim;
+      this.godRayMat.alpha = rayAlpha;
+      const raysVisible = rayAlpha > 0.015;
+      this.godRayGroup.setEnabled(raysVisible);
+      if (raysVisible) {
+        const sunTilt = Math.max(0.24, Math.min(0.58, Math.abs(sunDir.x) * 0.65 + 0.25)) * (sunDir.x >= 0 ? -1 : 1);
+        for (const r of this.godRayShafts) {
+          r.mesh.rotation.z = sunTilt + Math.sin(timeSec * 0.25 + r.phase) * 0.03;
+          r.mesh.position.x = r.baseX + Math.sin(timeSec * 0.18 + r.phase) * 2.5;
+        }
+      }
+    }
+
+    // Dynamic Leaf Translucency (backlit emerald-gold subsurface glow stronger at golden hour!)
+    const transGlow = daylight * stormDim * (0.85 + twilight * 0.95);
+    if (this.materials.frond) {
+      this.materials.frond.emissiveColor.set(0.09 * transGlow, 0.14 * transGlow, 0.03 * transGlow);
+    }
+    if (this.materials.banana) {
+      this.materials.banana.emissiveColor.set(0.11 * transGlow, 0.17 * transGlow, 0.035 * transGlow);
+    }
+    if (this.materials.leaf) {
+      this.materials.leaf.emissiveColor.set(0.06 * transGlow, 0.11 * transGlow, 0.025 * transGlow);
+    }
+    if (this.materials.canopy) {
+      this.materials.canopy.emissiveColor.set(0.055 * transGlow, 0.095 * transGlow, 0.02 * transGlow);
+    }
 
     this.sunLight.intensity = (0.2 + daylight * 1.65) * stormDim;
     this.hemiLight.intensity = (0.26 + daylight * 0.74) * stormDim;
